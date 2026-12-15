@@ -87,6 +87,12 @@ export type ActiveViewTarget =
 export interface ViewerSettings {
   syncDoneWithStage: boolean;
   autoAdvanceOnDone?: boolean;
+  sponsorDismissed?: boolean;
+}
+
+export interface UsageStats {
+  filesReviewedTotal: number;
+  reviewsOpenedTotal: number;
 }
 
 export interface ReviewPayload {
@@ -108,6 +114,7 @@ export interface ReviewPayload {
   reviewedKeys?: string[];
   pendingComments?: PendingComment[];
   settings?: ViewerSettings;
+  usageStats?: UsageStats;
   recentReviews?: RecentReviewSummary[];
   detectedRepos?: DetectedRepoSummary[];
 }

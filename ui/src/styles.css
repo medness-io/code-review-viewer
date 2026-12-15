@@ -1947,3 +1947,44 @@ mark.find-mark-active {
   color: #111827;
   box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.9);
 }
+
+/* Quiet Sponsor link in Settings & milestone-gated footer */
+.settings-footer {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sponsor-note {
+  margin-top: 6px;
+  padding: 8px 12px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-primary);
+  background: var(--bg-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.sponsor-dismiss-btn {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sponsor-dismiss-btn:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}

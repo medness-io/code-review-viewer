@@ -13,6 +13,10 @@ interface ReviewIntroProps {
   totals: { files: number; added: number; deleted: number };
   onOpenChapter: (chapterId: string) => void;
   onStartReview: () => void;
+  showSponsorNote?: boolean;
+  filesReviewedTotal?: number;
+  onOpenSponsor?: () => void;
+  onDismissSponsor?: () => void;
   scrollRef: React.RefObject<HTMLDivElement | null>;
 }
 
@@ -30,6 +34,10 @@ export function ReviewIntro({
   totals,
   onOpenChapter,
   onStartReview,
+  showSponsorNote,
+  filesReviewedTotal,
+  onOpenSponsor,
+  onDismissSponsor,
   scrollRef,
 }: ReviewIntroProps) {
   const totalFiles = files.length;
@@ -135,6 +143,26 @@ export function ReviewIntro({
             })}
           </div>
         </section>
+
+        {showSponsorNote && onOpenSponsor && onDismissSponsor && (
+          <div className="sponsor-note">
+            <span>
+              {filesReviewedTotal && filesReviewedTotal >= 50
+                ? `Reviewed ${filesReviewedTotal}+ files with Code Review Viewer?`
+                : "Finding Code Review Viewer helpful?"}{" "}
+              <button type="button" className="gap-btn" onClick={onOpenSponsor}>
+                Support on GitHub Sponsors
+              </button>
+            </span>
+            <button
+              type="button"
+              className="sponsor-dismiss-btn"
+              onClick={onDismissSponsor}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

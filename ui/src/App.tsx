@@ -106,6 +106,9 @@ const IS_MAC =
   typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
 const MOD_ADD_LABEL = IS_MAC ? "⌘↵" : "Ctrl+↵";
 const MOD_SEND_LABEL = IS_MAC ? "⌘⇧↵" : "Ctrl+⇧↵";
+const SPONSOR_URL = "https://github.com/sponsors/sirjasiu";
+const SPONSOR_MILESTONE_FILES = 50;
+const SPONSOR_MILESTONE_REVIEWS = 5;
 
 function cleanChapterTitle(title: string): string {
   return title.replace(/^\d+[.)]\s+/, "").trim() || title;
@@ -172,6 +175,9 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [syncDoneWithStage, setSyncDoneWithStage] = useState<boolean>(false);
   const [autoAdvanceOnDone, setAutoAdvanceOnDone] = useState<boolean>(true);
+  const [sponsorDismissed, setSponsorDismissed] = useState<boolean>(false);
+  const [filesReviewedTotal, setFilesReviewedTotal] = useState<number>(0);
+  const [reviewsOpenedTotal, setReviewsOpenedTotal] = useState<number>(0);
   const [chapterMenuOpen, setChapterMenuOpen] = useState<boolean>(false);
   const [recentReviews, setRecentReviews] = useState<RecentReviewSummary[]>([]);
   const [detectedRepos, setDetectedRepos] = useState<DetectedRepoSummary[]>([]);
@@ -219,6 +225,13 @@ export function App() {
       if (typeof next.settings.autoAdvanceOnDone === "boolean") {
         setAutoAdvanceOnDone(next.settings.autoAdvanceOnDone);
       }
+      if (typeof next.settings.sponsorDismissed === "boolean") {
+        setSponsorDismissed(next.settings.sponsorDismissed);
+      }
+    }
+    if (next?.usageStats) {
+      setFilesReviewedTotal(next.usageStats.filesReviewedTotal ?? 0);
+      setReviewsOpenedTotal(next.usageStats.reviewsOpenedTotal ?? 0);
     }
     const nextStages: Record<string, StageState> = {};
     for (const f of next?.files ?? []) {
@@ -1039,6 +1052,39 @@ export function App() {
     return false;
   }, []);
 
+  const handleOpenSponsor = useCallback(async () => {
+    const app = appRef.current;
+    if (app) {
+      try {
+        await app.openLink({ url: SPONSOR_URL });
+        return;
+      } catch {
+        // Fall back to clipboard copy below.
+      }
+    }
+    const ok = await copyTextToClipboard(SPONSOR_URL);
+    showToast(ok ? "Copied GitHub Sponsors link to clipboard." : SPONSOR_URL);
+  }, [copyTextToClipboard, showToast]);
+
+  const handleDismissSponsor = useCallback(async () => {
+    setSponsorDismissed(true);
+    const app = appRef.current;
+    if (!app) return;
+    try {
+      await app.callServerTool({
+        name: "save_settings",
+        arguments: { settings: { sponsorDismissed: true } },
+      });
+    } catch {
+      // Already dismissed locally for this session.
+    }
+  }, []);
+
+  const showMilestoneSponsorNote =
+    !sponsorDismissed &&
+    (filesReviewedTotal >= SPONSOR_MILESTONE_FILES ||
+      reviewsOpenedTotal >= SPONSOR_MILESTONE_REVIEWS);
+
   const handleSendSingleNow = useCallback(
     async (comment: {
       id?: string;
@@ -1667,6 +1713,30 @@ export function App() {
                 ))}
               </section>
             )}
+
+            {showMilestoneSponsorNote && (
+              <div className="sponsor-note">
+                <span>
+                  {filesReviewedTotal >= SPONSOR_MILESTONE_FILES
+                    ? `Reviewed ${filesReviewedTotal}+ files with Code Review Viewer?`
+                    : "Finding Code Review Viewer helpful?"}{" "}
+                  <button
+                    type="button"
+                    className="gap-btn"
+                    onClick={() => void handleOpenSponsor()}
+                  >
+                    Support on GitHub Sponsors
+                  </button>
+                </span>
+                <button
+                  type="button"
+                  className="sponsor-dismiss-btn"
+                  onClick={() => void handleDismissSponsor()}
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -2150,6 +2220,18 @@ export function App() {
               <div className={`switch-track ${autoAdvanceOnDone ? "switch-track-on" : ""}`}>
                 <div className="switch-thumb" />
               </div>
+            </div>
+            <div className="settings-footer">
+              <span className="subtitle" style={{ margin: 0 }}>
+                Free &amp; open-source
+              </span>
+              <button
+                type="button"
+                className="gap-btn"
+                onClick={() => void handleOpenSponsor()}
+              >
+                Support on GitHub Sponsors ↗
+              </button>
             </div>
           </div>
         )}
@@ -3050,6 +3132,10 @@ export function App() {
                 navigateToTarget(walkthroughSteps[0].target);
               }
             }}
+            showSponsorNote={showMilestoneSponsorNote}
+            filesReviewedTotal={filesReviewedTotal}
+            onOpenSponsor={() => void handleOpenSponsor()}
+            onDismissSponsor={() => void handleDismissSponsor()}
             scrollRef={diffScrollRef}
           />
         ) : (

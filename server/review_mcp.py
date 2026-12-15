@@ -614,6 +614,7 @@ def _normalize_role(role: str | None, path: str) -> str:
 DEFAULT_SETTINGS: dict[str, Any] = {
     "syncDoneWithStage": False,
     "autoAdvanceOnDone": True,
+    "sponsorDismissed": False,
 }
 
 
@@ -625,7 +626,21 @@ def _load_settings(state: dict[str, Any]) -> dict[str, Any]:
             merged["syncDoneWithStage"] = bool(raw["syncDoneWithStage"])
         if "autoAdvanceOnDone" in raw:
             merged["autoAdvanceOnDone"] = bool(raw["autoAdvanceOnDone"])
+        if "sponsorDismissed" in raw:
+            merged["sponsorDismissed"] = bool(raw["sponsorDismissed"])
     return merged
+
+
+def _load_usage_stats(state: dict[str, Any], recent_count: int = 0) -> dict[str, int]:
+    raw = state.get("stats") if isinstance(state.get("stats"), dict) else {}
+    reviewed_map = state.get("reviewed") if isinstance(state.get("reviewed"), dict) else {}
+    historical_reviewed = sum(len(v) for v in reviewed_map.values() if isinstance(v, list))
+    files_reviewed = max(int(raw.get("filesReviewedTotal", 0) or 0), historical_reviewed)
+    reviews_opened = max(int(raw.get("reviewsOpenedTotal", 0) or 0), recent_count)
+    return {
+        "filesReviewedTotal": files_reviewed,
+        "reviewsOpenedTotal": reviews_opened,
+    }
 
 
 def _build_review_payload(
@@ -840,7 +855,10 @@ def _build_review_payload(
 
 def _strip_raw_input(payload: dict[str, Any]) -> dict[str, Any]:
     public = {k: v for k, v in payload.items() if k != "rawInput"}
-    public["recentReviews"] = _list_recent_reviews()
+    recent = _list_recent_reviews()
+    state = _load_json(_state_file(), {"reviewed": {}, "comments": {}, "settings": {}})
+    public["recentReviews"] = recent
+    public["usageStats"] = _load_usage_stats(state, len(recent))
     return public
 
 
@@ -939,6 +957,7 @@ async def open_review_guide(
 
         recent = _list_recent_reviews()
         detected = await _detect_workspace_repos(ctx)
+        launcher_state = _load_json(_state_file(), {"reviewed": {}, "comments": {}, "settings": {}})
         return CallToolResult(
             content=[
                 TextContent(
@@ -951,6 +970,8 @@ async def open_review_guide(
             ],
             structuredContent={
                 "empty": True,
+                "settings": _load_settings(launcher_state),
+                "usageStats": _load_usage_stats(launcher_state, len(recent)),
                 "recentReviews": recent,
                 "detectedRepos": detected,
             },
@@ -1019,16 +1040,25 @@ def set_file_reviewed(
     state = _load_json(_state_file(), {"reviewed": {}})
     reviewed_map = state.setdefault("reviewed", {})
     current = set(reviewed_map.get(review_key, []))
+    was_reviewed = file_key in current
     if reviewed:
         current.add(file_key)
     else:
         current.discard(file_key)
+    if reviewed and not was_reviewed:
+        stats = state.setdefault("stats", {})
+        if isinstance(stats, dict):
+            stats["filesReviewedTotal"] = int(stats.get("filesReviewedTotal", 0) or 0) + 1
     reviewed_list = sorted(current)
     reviewed_map[review_key] = reviewed_list
     _save_json(_state_file(), state)
     return CallToolResult(
         content=[TextContent(type="text", text=f"Saved reviewed={reviewed} for {file_key}")],
-        structuredContent={"reviewKey": review_key, "reviewedKeys": reviewed_list},
+        structuredContent={
+            "reviewKey": review_key,
+            "reviewedKeys": reviewed_list,
+            "usageStats": _load_usage_stats(state),
+        },
     )
 
 
@@ -1045,6 +1075,8 @@ def save_settings(settings: dict[str, Any]) -> CallToolResult:
             current["syncDoneWithStage"] = bool(settings["syncDoneWithStage"])
         if "autoAdvanceOnDone" in settings:
             current["autoAdvanceOnDone"] = bool(settings["autoAdvanceOnDone"])
+        if "sponsorDismissed" in settings:
+            current["sponsorDismissed"] = bool(settings["sponsorDismissed"])
     state["settings"] = current
     _save_json(_state_file(), state)
     return CallToolResult(
