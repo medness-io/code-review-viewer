@@ -30,6 +30,7 @@ import {
 import { SubmitReviewModal } from "./components/SubmitReviewModal";
 import { formatBatchReviewMessage, formatSingleComment } from "./comments";
 import { buildSplitPairs, buildVisibleSegments } from "./diff";
+import { applyFindMarksToHtml, findDiffMatches } from "./find";
 import { classifyFileHunks } from "./hunks";
 import { buildHighlightedDiffRows, detectLanguage } from "./syntax";
 import { buildFileTree, type TreeNode } from "./tree";
@@ -84,6 +85,7 @@ const SHORTCUT_ITEMS: Array<{ keys: string[]; label: string }> = [
   { keys: ["g"], label: "Go to next undone (unreviewed) file" },
   { keys: ["n", "p"], label: "Next / previous change (hunk) in file" },
   { keys: ["Shift", "N / P"], label: "Next / previous relevant change (skips renames, imports, fmt)" },
+  { keys: ["Cmd/Ctrl", "F"], label: "Find in current file diff (Enter / Shift+Enter for next / prev)" },
   { keys: ["↑", "↓"], label: "Scroll diff or overview (PgUp / PgDn for page)" },
   { keys: ["←", "→"], label: "Horizontal scroll (when Wrap is Off)" },
   { keys: ["d"], label: "Toggle Mark done (reviewed)" },
@@ -134,6 +136,7 @@ export function App() {
   const diffTableWrapRef = useRef<HTMLDivElement | null>(null);
   const sidebarScrollRef = useRef<HTMLDivElement | null>(null);
   const lastActiveTargetRef = useRef<ActiveViewTarget | null>(null);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
 
   const [payload, setPayload] = useState<ReviewPayload | null>(null);
   const [loadingInitial, setLoadingInitial] = useState(true);
@@ -178,6 +181,10 @@ export function App() {
   const [notesCollapsed, setNotesCollapsed] = useState<boolean>(false);
   const [activeHunkIdx, setActiveHunkIdx] = useState<number>(-1);
   const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
+  const [findOpen, setFindOpen] = useState<boolean>(false);
+  const [findQuery, setFindQuery] = useState<string>("");
+  const [findCaseSensitive, setFindCaseSensitive] = useState<boolean>(false);
+  const [findMatchIdx, setFindMatchIdx] = useState<number>(0);
 
   // Batch review comments state
   const [pendingComments, setPendingComments] = useState<PendingComment[]>([]);
@@ -1181,6 +1188,59 @@ export function App() {
   }, [activeDiff, selectedFile?.path]);
   const hunkCount = hunks.length;
 
+  const findMatches = useMemo(() => {
+    if (!findOpen || !findQuery || !activeDiff || activeDiff.isBinary) return [];
+    return findDiffMatches(activeDiff.rows, findQuery, findCaseSensitive);
+  }, [activeDiff, findCaseSensitive, findOpen, findQuery]);
+
+  const activeFindMatch =
+    findMatches.length > 0
+      ? findMatches[Math.min(findMatchIdx, findMatches.length - 1)]
+      : null;
+
+  const matchedRowSet = useMemo(() => {
+    const s = new Set<number>();
+    for (const m of findMatches) s.add(m.rowIdx);
+    return s;
+  }, [findMatches]);
+
+  useEffect(() => {
+    setFindMatchIdx(0);
+  }, [findQuery, findCaseSensitive, selectedFile?.fileKey, diffScope]);
+
+  const scrollToFindMatch = useCallback(
+    (idx: number) => {
+      if (findMatches.length === 0) return;
+      const wrapped = ((idx % findMatches.length) + findMatches.length) % findMatches.length;
+      setFindMatchIdx(wrapped);
+      const targetRowIdx = findMatches[wrapped].rowIdx;
+
+      const containingGap = activeSegments.find(
+        (seg) => seg.kind === "gap" && targetRowIdx >= seg.start && targetRowIdx < seg.end
+      );
+      if (containingGap && containingGap.kind === "gap") {
+        setExpandedGapKeys((prev) => new Set(prev).add(containingGap.gapKey));
+      }
+
+      requestAnimationFrame(() => {
+        const container = diffScrollRef.current;
+        if (!container) return;
+        const rowEl = container.querySelector<HTMLElement>(
+          `tr[data-find-rows~="${targetRowIdx}"]`
+        );
+        if (rowEl) {
+          rowEl.scrollIntoView({ block: "center", behavior: "smooth" });
+        }
+      });
+    },
+    [activeSegments, findMatches]
+  );
+
+  useEffect(() => {
+    if (!findOpen || !findQuery || findMatches.length === 0) return;
+    scrollToFindMatch(0);
+  }, [findOpen, findQuery, findCaseSensitive, findMatches.length]);
+
   const scrollToHunkIdx = useCallback((nextIdx: number) => {
     setActiveHunkIdx(nextIdx);
     const container = diffScrollRef.current;
@@ -1286,6 +1346,10 @@ export function App() {
           setShortcutsOpen(false);
           return;
         }
+        if (findOpen) {
+          setFindOpen(false);
+          return;
+        }
         if (submitModalOpen) {
           setSubmitModalOpen(false);
           return;
@@ -1311,6 +1375,24 @@ export function App() {
         if (!isDualPane && activeTarget !== null) {
           setActiveTarget(null);
         }
+        return;
+      }
+
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "f" &&
+        selectedFile &&
+        activeDiff &&
+        !activeDiff.isBinary
+      ) {
+        e.preventDefault();
+        setFindOpen(true);
+        requestAnimationFrame(() => {
+          findInputRef.current?.focus();
+          findInputRef.current?.select();
+        });
         return;
       }
 
@@ -1462,6 +1544,7 @@ export function App() {
     activeTarget,
     chapterMenuOpen,
     commentTarget,
+    findOpen,
     handleToggleStageSelected,
     isDualPane,
     jumpToCurrentOverview,
@@ -2788,6 +2871,76 @@ export function App() {
           </div>
         )}
 
+        {findOpen && selectedFile && activeDiff && !activeDiff.isBinary && (
+          <div className="diff-find-bar" role="search" aria-label="Find in file diff">
+            <input
+              ref={findInputRef}
+              type="text"
+              className="diff-find-input"
+              value={findQuery}
+              onChange={(e) => setFindQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  scrollToFindMatch(findMatchIdx + (e.shiftKey ? -1 : 1));
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  setFindOpen(false);
+                }
+              }}
+              placeholder="Find in file…"
+              aria-label="Find in file"
+              autoFocus
+            />
+            <span className="diff-find-count">
+              {findQuery
+                ? findMatches.length > 0
+                  ? `${Math.min(findMatchIdx + 1, findMatches.length)}/${findMatches.length}`
+                  : "0/0"
+                : ""}
+            </span>
+            <button
+              type="button"
+              className={`icon-btn diff-find-case ${findCaseSensitive ? "icon-btn-active" : ""}`}
+              onClick={() => setFindCaseSensitive((v) => !v)}
+              title="Match case"
+              aria-label="Match case"
+              aria-pressed={findCaseSensitive}
+            >
+              Aa
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              disabled={findMatches.length === 0}
+              onClick={() => scrollToFindMatch(findMatchIdx - 1)}
+              title="Previous match (Shift+Enter)"
+              aria-label="Previous match"
+            >
+              <IconChevronUp />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              disabled={findMatches.length === 0}
+              onClick={() => scrollToFindMatch(findMatchIdx + 1)}
+              title="Next match (Enter)"
+              aria-label="Next match"
+            >
+              <IconChevronDown />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setFindOpen(false)}
+              title="Close find (Esc)"
+              aria-label="Close find"
+            >
+              <IconClose size={12} />
+            </button>
+          </div>
+        )}
+
         {/* FIXED, SEPARATELY COLLAPSIBLE FILE REVIEW NOTES BAR */}
         {selectedFile && (() => {
           const { dir, file } = splitDisplayPath(selectedFile.repoName, selectedFile.path);
@@ -2983,8 +3136,33 @@ export function App() {
                           const r = pair.right;
                           const lRowIdx = l ? (rowIndexMap.get(l) ?? -1) : -1;
                           const rRowIdx = r ? (rowIndexMap.get(r) ?? -1) : -1;
-                          const lHtml = l ? (highlightedRows[lRowIdx] ?? "") : "";
-                          const rHtml = r ? (highlightedRows[rRowIdx] ?? "") : "";
+                          const lHtmlRaw = l ? (highlightedRows[lRowIdx] ?? "") : "";
+                          const rHtmlRaw = r ? (highlightedRows[rRowIdx] ?? "") : "";
+                          const lHtml =
+                            findOpen && findQuery && matchedRowSet.has(lRowIdx)
+                              ? applyFindMarksToHtml(
+                                  lHtmlRaw,
+                                  findQuery,
+                                  findCaseSensitive,
+                                  activeFindMatch?.rowIdx === lRowIdx
+                                    ? activeFindMatch.occurrenceInRow
+                                    : null
+                                )
+                              : lHtmlRaw;
+                          const rHtml =
+                            findOpen && findQuery && matchedRowSet.has(rRowIdx)
+                              ? applyFindMarksToHtml(
+                                  rHtmlRaw,
+                                  findQuery,
+                                  findCaseSensitive,
+                                  activeFindMatch?.rowIdx === rRowIdx
+                                    ? activeFindMatch.occurrenceInRow
+                                    : null
+                                )
+                              : rHtmlRaw;
+                          const findRowsAttr = [lRowIdx, rRowIdx]
+                            .filter((n) => n >= 0)
+                            .join(" ");
                           const hunkIdx =
                             hunkStartMap.get(lRowIdx) ?? hunkStartMap.get(rRowIdx);
                           const rowHunk =
@@ -3014,6 +3192,7 @@ export function App() {
                             <React.Fragment key={`${sIdx}-${pIdx}`}>
                               <tr
                                 data-hunk-idx={hunkIdx}
+                                data-find-rows={findRowsAttr || undefined}
                                 className={splitRowCls || undefined}
                               >
                                 <td
@@ -3101,7 +3280,18 @@ export function App() {
                         return slice.map((row, rIdx) => {
                           const absIdx = seg.start + rIdx;
                           const [t, oldN, newN, text] = row;
-                          const rowHtml = highlightedRows[absIdx] ?? "";
+                          const rowHtmlRaw = highlightedRows[absIdx] ?? "";
+                          const rowHtml =
+                            findOpen && findQuery && matchedRowSet.has(absIdx)
+                              ? applyFindMarksToHtml(
+                                  rowHtmlRaw,
+                                  findQuery,
+                                  findCaseSensitive,
+                                  activeFindMatch?.rowIdx === absIdx
+                                    ? activeFindMatch.occurrenceInRow
+                                    : null
+                                )
+                              : rowHtmlRaw;
                           const hunkIdx = hunkStartMap.get(absIdx);
                           const rowHunk = rowToHunkMap.get(absIdx);
                           const isMech = Boolean(rowHunk && !rowHunk.isRelevant);
@@ -3131,7 +3321,11 @@ export function App() {
 
                           return (
                             <React.Fragment key={`${sIdx}-${rIdx}`}>
-                              <tr className={rowCls || undefined} data-hunk-idx={hunkIdx}>
+                              <tr
+                                className={rowCls || undefined}
+                                data-hunk-idx={hunkIdx}
+                                data-find-rows={String(absIdx)}
+                              >
                                 <td
                                   className={`diff-num ${numCls} ${
                                     oldN ? "diff-num-clickable" : ""
