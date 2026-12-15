@@ -99,6 +99,11 @@ const SHORTCUT_ITEMS: Array<{ keys: string[]; label: string }> = [
   { keys: ["Esc"], label: "Close modal / dropdown / comment box" },
 ];
 
+const IS_MAC =
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+const MOD_ADD_LABEL = IS_MAC ? "⌘↵" : "Ctrl+↵";
+const MOD_SEND_LABEL = IS_MAC ? "⌘⇧↵" : "Ctrl+⇧↵";
+
 function cleanChapterTitle(title: string): string {
   return title.replace(/^\d+[.)]\s+/, "").trim() || title;
 }
@@ -983,6 +988,48 @@ export function App() {
     await persistPendingComments(nextComments);
   }, [commentDraft, commentTarget, editingCommentId, pendingComments, persistPendingComments, showToast]);
 
+  const copyTextToClipboard = useCallback(async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Blocked by iframe permissions-policy; fall through.
+    }
+
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.top = "-9999px";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const copied = document.execCommand("copy");
+      document.body.removeChild(ta);
+      if (copied) return true;
+    } catch {
+      // Fall through to host MCP server clipboard tool.
+    }
+
+    const app = appRef.current;
+    if (app) {
+      try {
+        const res = await app.callServerTool({
+          name: "copy_to_clipboard",
+          arguments: { text },
+        });
+        const sc = res?.structuredContent as { ok?: boolean } | undefined;
+        if (sc?.ok) return true;
+      } catch {
+        // Ignore and report failure below.
+      }
+    }
+    return false;
+  }, []);
+
   const handleSendSingleNow = useCallback(
     async (comment: {
       id?: string;
@@ -995,12 +1042,12 @@ export function App() {
       const app = appRef.current;
       const text = formatSingleComment(comment);
       if (!app || !canMessage) {
-        try {
-          await navigator.clipboard.writeText(text);
-          showToast(`Copied comment on ${comment.path}:${comment.line}.`);
-        } catch {
-          showToast("Clipboard blocked — open Code Review in a conversation side pane.");
-        }
+        const ok = await copyTextToClipboard(text);
+        showToast(
+          ok
+            ? `Copied comment on ${comment.path}:${comment.line}.`
+            : "Could not copy — open Code Review in a conversation side pane."
+        );
         return;
       }
       setSendingComment(true);
@@ -1028,7 +1075,7 @@ export function App() {
         setSendingComment(false);
       }
     },
-    [canMessage, pendingComments, persistPendingComments, showToast]
+    [canMessage, copyTextToClipboard, pendingComments, persistPendingComments, showToast]
   );
 
   const handleSubmitBatchReview = useCallback(async () => {
@@ -1036,12 +1083,12 @@ export function App() {
     if (pendingComments.length === 0) return;
     const text = formatBatchReviewMessage(pendingComments, reviewSummaryDraft, payload?.title);
     if (!app || !canMessage) {
-      try {
-        await navigator.clipboard.writeText(text);
-        showToast(`Copied ${pendingComments.length} comments as Markdown.`);
-      } catch {
-        showToast("Clipboard blocked in this view.");
-      }
+      const ok = await copyTextToClipboard(text);
+      showToast(
+        ok
+          ? `Copied ${pendingComments.length} comments as Markdown.`
+          : "Could not copy to clipboard."
+      );
       return;
     }
     setSubmittingReview(true);
@@ -1064,18 +1111,18 @@ export function App() {
     } finally {
       setSubmittingReview(false);
     }
-  }, [canMessage, payload?.title, pendingComments, persistPendingComments, reviewSummaryDraft, showToast]);
+  }, [canMessage, copyTextToClipboard, payload?.title, pendingComments, persistPendingComments, reviewSummaryDraft, showToast]);
 
   const handleCopyBatchMarkdown = useCallback(async () => {
     if (pendingComments.length === 0) return;
     const text = formatBatchReviewMessage(pendingComments, reviewSummaryDraft, payload?.title);
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast(`Copied ${pendingComments.length} comments as Markdown.`);
-    } catch {
-      showToast("Clipboard blocked in this view.");
-    }
-  }, [payload?.title, pendingComments, reviewSummaryDraft, showToast]);
+    const ok = await copyTextToClipboard(text);
+    showToast(
+      ok
+        ? `Copied ${pendingComments.length} comments as Markdown.`
+        : "Could not copy to clipboard."
+    );
+  }, [copyTextToClipboard, payload?.title, pendingComments, reviewSummaryDraft, showToast]);
 
   const handleDeletePendingComment = useCallback(
     async (id: string) => {
@@ -1714,10 +1761,10 @@ export function App() {
               value={commentDraft}
               onChange={(e) => setCommentDraft(e.target.value)}
               onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                  e.preventDefault();
-                  void handleAddToReview();
-                } else if (e.altKey && e.key === "Enter" && commentDraft.trim()) {
+                const isInstantPush =
+                  ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "Enter") ||
+                  (e.altKey && e.key === "Enter");
+                if (isInstantPush && !editingCommentId && commentDraft.trim()) {
                   e.preventDefault();
                   void handleSendSingleNow({
                     path: commentTarget.path,
@@ -1726,9 +1773,12 @@ export function App() {
                     body: commentDraft,
                     codeSnippet: commentTarget.codeSnippet,
                   });
+                } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === "Enter") {
+                  e.preventDefault();
+                  void handleAddToReview();
                 }
               }}
-              placeholder="Write review comment… (Cmd/Ctrl+Enter adds to batch · Alt+Enter sends now)"
+              placeholder={`Write review comment… (${MOD_ADD_LABEL} add · ${MOD_SEND_LABEL} send now)`}
               autoFocus
             />
             <div className="row-nowrap" style={{ gap: 6 }}>
@@ -1737,9 +1787,10 @@ export function App() {
                 className="btn btn-primary"
                 disabled={!commentDraft.trim()}
                 onClick={() => void handleAddToReview()}
-                title="Add to pending review batch (Cmd/Ctrl+Enter)"
+                title={`Add to pending review batch (${MOD_ADD_LABEL})`}
               >
                 {editingCommentId ? "Update comment" : "Add to review"}
+                <kbd className="btn-kbd btn-kbd-primary">{MOD_ADD_LABEL}</kbd>
               </button>
               {!editingCommentId && (
                 <button
@@ -1757,11 +1808,12 @@ export function App() {
                   }
                   title={
                     canMessage
-                      ? "Send this single comment right away (Alt+Enter)"
-                      : "Copy formatted comment"
+                      ? `Send this single comment right away (${MOD_SEND_LABEL} or Alt+Enter)`
+                      : `Copy formatted comment (${MOD_SEND_LABEL})`
                   }
                 >
                   {sendingComment ? "Sending…" : canMessage ? "Send now" : "Copy"}
+                  {!sendingComment && <kbd className="btn-kbd">{MOD_SEND_LABEL}</kbd>}
                 </button>
               )}
               <button
@@ -1774,6 +1826,7 @@ export function App() {
                 }}
               >
                 Cancel
+                <kbd className="btn-kbd">Esc</kbd>
               </button>
             </div>
           </div>

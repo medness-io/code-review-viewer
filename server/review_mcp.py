@@ -16,7 +16,9 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import sys
 from typing import Any
 from urllib.parse import unquote, urlparse
 
@@ -1271,6 +1273,49 @@ def delete_saved_review(review_key: str) -> CallToolResult:
     return CallToolResult(
         content=[TextContent(type="text", text=f"Removed saved review {key}.")],
         structuredContent={"deletedKey": key, "recentReviews": recent},
+    )
+
+
+@mcp.tool(
+    name="copy_to_clipboard",
+    meta={"ui": {"visibility": ["app"]}},
+)
+def copy_to_clipboard(text: str) -> CallToolResult:
+    """Copy text to the local OS clipboard as a fallback when iframe clipboard APIs are blocked."""
+    cmds: list[list[str]] = []
+    if sys.platform == "darwin":
+        cmds.append(["pbcopy"])
+    elif sys.platform == "win32":
+        cmds.append(["clip"])
+    else:
+        for candidate in (
+            ["wl-copy"],
+            ["xclip", "-selection", "clipboard"],
+            ["xsel", "--clipboard", "--input"],
+        ):
+            if shutil.which(candidate[0]):
+                cmds.append(candidate)
+
+    for cmd in cmds:
+        try:
+            proc = subprocess.run(
+                cmd,
+                input=text.encode("utf-8"),
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
+            if proc.returncode == 0:
+                return CallToolResult(
+                    content=[TextContent(type="text", text="Copied to clipboard.")],
+                    structuredContent={"ok": True},
+                )
+        except Exception:
+            continue
+
+    return CallToolResult(
+        content=[TextContent(type="text", text="No clipboard utility available on host.")],
+        structuredContent={"ok": False},
     )
 
 

@@ -1795,3 +1795,23 @@ tr.diff-row-mech-import.row-del td.diff-code {
   text-overflow: ellipsis;
   animation: toast-fade-in 140ms ease-out;
 }
+
+.btn-kbd {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 15px;
+  opacity: 0.78;
+  border: 1px solid currentColor;
+  background: transparent;
+}
+
+.btn-kbd-primary {
+  opacity: 0.85;
+  border-color: rgba(255, 255, 255, 0.45);
+}

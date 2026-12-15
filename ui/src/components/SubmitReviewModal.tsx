@@ -158,6 +158,14 @@ export function SubmitReviewModal({
                       {submitting
                         ? "Submitting…"
                         : `Submit review (${comments.length})`}
+                      {!submitting && (
+                        <kbd className="btn-kbd btn-kbd-primary">
+                          {typeof navigator !== "undefined" &&
+                          /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+                            ? "⌘↵"
+                            : "Ctrl+↵"}
+                        </kbd>
+                      )}
                     </button>
                   )}
                 </div>
