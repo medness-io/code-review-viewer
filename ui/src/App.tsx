@@ -93,7 +93,7 @@ const SHORTCUT_ITEMS: Array<{ keys: string[]; label: string }> = [
   { keys: ["w"], label: "Toggle Whole file view" },
   { keys: ["z"], label: "Collapse / expand top controls toolbar" },
   { keys: ["r"], label: "Collapse / expand Review notes bar" },
-  { keys: ["b"], label: "Collapse / expand left sidebar" },
+  { keys: ["b"], label: "Collapse / expand sidebar (or switch pane in narrow view)" },
   { keys: ["t"], label: "Toggle Tree / Chapters sidebar view" },
   { keys: ["?"], label: "Show / hide keyboard shortcuts" },
   { keys: ["Esc"], label: "Close modal / dropdown / comment box" },
@@ -132,6 +132,7 @@ export function App() {
   const diffScrollRef = useRef<HTMLDivElement | null>(null);
   const diffTableWrapRef = useRef<HTMLDivElement | null>(null);
   const sidebarScrollRef = useRef<HTMLDivElement | null>(null);
+  const lastActiveTargetRef = useRef<ActiveViewTarget | null>(null);
 
   const [payload, setPayload] = useState<ReviewPayload | null>(null);
   const [loadingInitial, setLoadingInitial] = useState(true);
@@ -1151,6 +1152,12 @@ export function App() {
     );
   }, [selectedFile, activeDiff, activeCacheKey, showWholeFile, expandedGapKeys]);
 
+  useEffect(() => {
+    if (activeTarget !== null) {
+      lastActiveTargetRef.current = activeTarget;
+    }
+  }, [activeTarget]);
+
   const {
     hunks,
     hunkStartMap,
@@ -1425,9 +1432,20 @@ export function App() {
       } else if (key === "r" && selectedFile) {
         e.preventDefault();
         setNotesCollapsed((v) => !v);
-      } else if (key === "b" && isDualPane) {
+      } else if (key === "b") {
         e.preventDefault();
-        setSidebarCollapsed((v) => !v);
+        if (isDualPane) {
+          setSidebarCollapsed((v) => !v);
+        } else if (activeTarget !== null) {
+          lastActiveTargetRef.current = activeTarget;
+          setActiveTarget(null);
+        } else {
+          const fallback =
+            lastActiveTargetRef.current ?? walkthroughSteps[0]?.target ?? null;
+          if (fallback) {
+            navigateToTarget(fallback);
+          }
+        }
       } else if (key === "t") {
         e.preventDefault();
         setViewMode((v) => (v === "tree" ? "chapters" : "tree"));
@@ -1449,6 +1467,7 @@ export function App() {
     jumpToHunk,
     jumpToRelevantHunk,
     jumpToNextUndone,
+    navigateToTarget,
     openCommentOnFocusedHunk,
     selectedFile,
     settingsOpen,
@@ -1459,6 +1478,7 @@ export function App() {
     submitModalOpen,
     switcherOpen,
     toggleReviewed,
+    walkthroughSteps,
     wrapLines,
   ]);
 
@@ -2309,6 +2329,7 @@ export function App() {
                   type="button"
                   className="btn"
                   onClick={() => setActiveTarget(null)}
+                  title="Switch to files sidebar (b)"
                 >
                   <IconChevronLeft size={13} /> Files
                 </button>
