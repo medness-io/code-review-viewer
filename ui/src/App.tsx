@@ -6,6 +6,7 @@ import {
 } from "@modelcontextprotocol/ext-apps";
 import { z } from "zod";
 import { ChapterOverview } from "./components/ChapterOverview";
+import { ReviewIntro } from "./components/ReviewIntro";
 import {
   IconCheck,
   IconChevronDown,
@@ -2532,6 +2533,23 @@ export function App() {
           {/* CHAPTER JUMP POPOVER */}
           {chapterMenuOpen && (
             <div className="chapter-popover" role="menu">
+              {isDualPane && (
+                <button
+                  type="button"
+                  className={`chapter-popover-item ${
+                    activeTarget === null ? "chapter-popover-item-active" : ""
+                  }`}
+                  onClick={() => {
+                    setActiveTarget(null);
+                    setChapterMenuOpen(false);
+                  }}
+                >
+                  <span className="truncate">
+                    <strong>All chapters</strong> — Review intro &amp; goals
+                  </span>
+                  <span className="badge">{chapterGroups.length}</span>
+                </button>
+              )}
               {chapterGroups.map((g) => {
                 const isCur = g.chapter.id === currentChapterGroup?.chapter.id;
                 const doneInCh = g.orderedFileIndices.filter(
@@ -2862,13 +2880,25 @@ export function App() {
             scrollRef={diffScrollRef}
           />
         ) : !selectedFile ? (
-          <div className="empty-state">
-            <div className="title-main">Select a chapter or file</div>
-            <p className="subtitle" style={{ maxWidth: 400 }}>
-              Use the tree on the left or press <kbd className="kbd">j</kbd> to step through
-              each chapter overview and file diff.
-            </p>
-          </div>
+          <ReviewIntro
+            title={payload.title ?? "Code Review"}
+            summary={payload.summary ?? ""}
+            repos={payload.repos ?? []}
+            chapterGroups={chapterGroups}
+            files={files}
+            reviewedKeys={effectiveDoneKeys}
+            totals={totals}
+            onOpenChapter={openChapterOverview}
+            onStartReview={() => {
+              const firstUndone = findNextUndoneStep(walkthroughSteps, files, effectiveDoneKeys, null);
+              if (firstUndone) {
+                navigateToTarget(firstUndone);
+              } else if (walkthroughSteps[0]) {
+                navigateToTarget(walkthroughSteps[0].target);
+              }
+            }}
+            scrollRef={diffScrollRef}
+          />
         ) : (
           <div ref={diffScrollRef} className="diff-scroll">
             {loadingDiffKey === activeCacheKey && !activeDiff ? (

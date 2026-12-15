@@ -1815,3 +1815,74 @@ tr.diff-row-mech-import.row-del td.diff-code {
   opacity: 0.85;
   border-color: rgba(255, 255, 255, 0.45);
 }
+
+/* Review Intro (all-chapters landing view) */
+.intro-summary {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.intro-chapter-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.intro-chapter-card {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-primary);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.intro-chapter-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-primary));
+  background: color-mix(in srgb, var(--accent) 4%, var(--bg-primary));
+}
+
+.intro-chapter-card-done {
+  opacity: 0.82;
+}
+
+.intro-chapter-num {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-secondary));
+  color: var(--accent);
+}
+
+.intro-chapter-num-done {
+  background: color-mix(in srgb, #16a34a 14%, var(--bg-secondary));
+  color: #16a34a;
+}
+
+.intro-chapter-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.intro-chapter-goal {
+  margin: 0;
+  padding-left: 28px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
