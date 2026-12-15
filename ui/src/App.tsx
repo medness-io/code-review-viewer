@@ -29,6 +29,7 @@ import {
 import { SubmitReviewModal } from "./components/SubmitReviewModal";
 import { formatBatchReviewMessage, formatSingleComment } from "./comments";
 import { buildSplitPairs, buildVisibleSegments } from "./diff";
+import { classifyFileHunks } from "./hunks";
 import { buildHighlightedDiffRows, detectLanguage } from "./syntax";
 import { buildFileTree, type TreeNode } from "./tree";
 import {
@@ -81,6 +82,7 @@ const SHORTCUT_ITEMS: Array<{ keys: string[]; label: string }> = [
   { keys: ["o"], label: "Jump to current chapter overview" },
   { keys: ["g"], label: "Go to next undone (unreviewed) file" },
   { keys: ["n", "p"], label: "Next / previous change (hunk) in file" },
+  { keys: ["Shift", "N / P"], label: "Next / previous relevant change (skips renames, imports, fmt)" },
   { keys: ["↑", "↓"], label: "Scroll diff or overview (PgUp / PgDn for page)" },
   { keys: ["←", "→"], label: "Horizontal scroll (when Wrap is Off)" },
   { keys: ["d"], label: "Toggle Mark done (reviewed)" },
@@ -1102,20 +1104,37 @@ export function App() {
     );
   }, [selectedFile, activeDiff, activeCacheKey, showWholeFile, expandedGapKeys]);
 
-  const { hunkStartMap, hunkStartRowIndices, hunkCount } = useMemo(() => {
-    const map = new Map<number, number>();
-    const rowIndices: number[] = [];
-    if (!activeDiff) return { hunkStartMap: map, hunkStartRowIndices: rowIndices, hunkCount: 0 };
-    for (let i = 0; i < activeDiff.rows.length; i++) {
-      const isChanged = activeDiff.rows[i][0] !== "c";
-      const prevChanged = i > 0 && activeDiff.rows[i - 1][0] !== "c";
-      if (isChanged && !prevChanged) {
-        map.set(i, rowIndices.length);
-        rowIndices.push(i);
-      }
+  const {
+    hunks,
+    hunkStartMap,
+    rowToHunkMap,
+    hunkStartRowIndices,
+    relevantHunkIndices,
+    mechanicalCount,
+  } = useMemo(() => {
+    if (!activeDiff) {
+      return {
+        hunks: [],
+        hunkStartMap: new Map<number, number>(),
+        rowToHunkMap: new Map(),
+        hunkStartRowIndices: [],
+        relevantHunkIndices: [],
+        mechanicalCount: 0,
+      };
     }
-    return { hunkStartMap: map, hunkStartRowIndices: rowIndices, hunkCount: rowIndices.length };
-  }, [activeDiff]);
+    return classifyFileHunks(activeDiff.rows, selectedFile?.path ?? "");
+  }, [activeDiff, selectedFile?.path]);
+  const hunkCount = hunks.length;
+
+  const scrollToHunkIdx = useCallback((nextIdx: number) => {
+    setActiveHunkIdx(nextIdx);
+    const container = diffScrollRef.current;
+    if (!container) return;
+    const targetRow = container.querySelector<HTMLElement>(`tr[data-hunk-idx="${nextIdx}"]`);
+    if (targetRow) {
+      targetRow.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  }, []);
 
   const jumpToHunk = useCallback(
     (delta: 1 | -1) => {
@@ -1126,15 +1145,37 @@ export function App() {
             ? 0
             : hunkCount - 1
           : (activeHunkIdx + delta + hunkCount) % hunkCount;
-      setActiveHunkIdx(nextIdx);
-      const container = diffScrollRef.current;
-      if (!container) return;
-      const targetRow = container.querySelector<HTMLElement>(`tr[data-hunk-idx="${nextIdx}"]`);
-      if (targetRow) {
-        targetRow.scrollIntoView({ block: "center", behavior: "smooth" });
-      }
+      scrollToHunkIdx(nextIdx);
     },
-    [activeHunkIdx, hunkCount]
+    [activeHunkIdx, hunkCount, scrollToHunkIdx]
+  );
+
+  const jumpToRelevantHunk = useCallback(
+    (delta: 1 | -1) => {
+      if (hunkCount === 0) return;
+      if (relevantHunkIndices.length === 0) {
+        showToast("No relevant changes in this file (mechanical only).");
+        return;
+      }
+      let nextIdx: number;
+      if (activeHunkIdx < 0) {
+        nextIdx =
+          delta > 0
+            ? relevantHunkIndices[0]
+            : relevantHunkIndices[relevantHunkIndices.length - 1];
+      } else if (delta > 0) {
+        nextIdx =
+          relevantHunkIndices.find((idx) => idx > activeHunkIdx) ?? relevantHunkIndices[0];
+      } else {
+        const prevMatches = relevantHunkIndices.filter((idx) => idx < activeHunkIdx);
+        nextIdx =
+          prevMatches.length > 0
+            ? prevMatches[prevMatches.length - 1]
+            : relevantHunkIndices[relevantHunkIndices.length - 1];
+      }
+      scrollToHunkIdx(nextIdx);
+    },
+    [activeHunkIdx, hunkCount, relevantHunkIndices, scrollToHunkIdx, showToast]
   );
 
   const openCommentOnLine = useCallback(
@@ -1270,6 +1311,16 @@ export function App() {
         setSubmitModalOpen(true);
         return;
       }
+      if (e.shiftKey && e.key === "N") {
+        e.preventDefault();
+        jumpToRelevantHunk(1);
+        return;
+      }
+      if (e.shiftKey && e.key === "P") {
+        e.preventDefault();
+        jumpToRelevantHunk(-1);
+        return;
+      }
       if (e.key === "]") {
         e.preventDefault();
         stepChapter(1);
@@ -1349,6 +1400,7 @@ export function App() {
     isDualPane,
     jumpToCurrentOverview,
     jumpToHunk,
+    jumpToRelevantHunk,
     jumpToNextUndone,
     openCommentOnFocusedHunk,
     selectedFile,
@@ -1376,7 +1428,11 @@ export function App() {
   if (!payload || payload.empty || files.length === 0) {
     return (
       <div className="app-shell">
-        {toast && <div className="toast-bar">{toast}</div>}
+        {toast && (
+          <div className="toast-pill" role="status" aria-live="polite">
+            {toast}
+          </div>
+        )}
         <div className="launcher-wrap">
           <div className="launcher-inner">
             <div className="launcher-hero">
@@ -2520,6 +2576,45 @@ export function App() {
                             <IconChevronDown />
                           </button>
                         </div>
+                        {mechanicalCount > 0 && (
+                          <div className="hunk-rel-group">
+                            {relevantHunkIndices.length > 0 ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="icon-btn icon-btn-rel"
+                                  onClick={() => jumpToRelevantHunk(-1)}
+                                  title="Previous relevant change (Shift+P)"
+                                  aria-label="Previous relevant change"
+                                >
+                                  <IconChevronUp />
+                                </button>
+                                <span
+                                  className="hunk-rel-badge"
+                                  title={`${relevantHunkIndices.length} relevant, ${mechanicalCount} mechanical (Shift+P / Shift+N)`}
+                                >
+                                  {relevantHunkIndices.length} rel
+                                </span>
+                                <button
+                                  type="button"
+                                  className="icon-btn icon-btn-rel"
+                                  onClick={() => jumpToRelevantHunk(1)}
+                                  title="Next relevant change (Shift+N)"
+                                  aria-label="Next relevant change"
+                                >
+                                  <IconChevronDown />
+                                </button>
+                              </>
+                            ) : (
+                              <span
+                                className="hunk-mech-only-badge"
+                                title={`All ${mechanicalCount} change${mechanicalCount === 1 ? "" : "s"} classified as mechanical (renames, imports, comments, or formatting)`}
+                              >
+                                mech only
+                              </span>
+                            )}
+                          </div>
+                        )}
                         <span className="toolbar-sep" />
                       </>
                     )}
@@ -2595,7 +2690,11 @@ export function App() {
           )}
         </header>
 
-        {toast && <div className="toast-bar">{toast}</div>}
+        {toast && (
+          <div className="toast-pill" role="status" aria-live="polite">
+            {toast}
+          </div>
+        )}
 
         {/* FIXED, SEPARATELY COLLAPSIBLE FILE REVIEW NOTES BAR */}
         {selectedFile && (() => {
@@ -2733,7 +2832,7 @@ export function App() {
             ) : activeDiff ? (
               <div ref={diffTableWrapRef} className="diff-table-wrap">
                 {activeDiff.truncated && (
-                  <div className="toast-bar">
+                  <div className="notice-bar">
                     Large file truncated at 6,000 lines / 512 KB for fast rendering.
                   </div>
                 )}
@@ -2784,6 +2883,17 @@ export function App() {
                           const rHtml = r ? (highlightedRows[rRowIdx] ?? "") : "";
                           const hunkIdx =
                             hunkStartMap.get(lRowIdx) ?? hunkStartMap.get(rRowIdx);
+                          const rowHunk =
+                            rowToHunkMap.get(lRowIdx) ?? rowToHunkMap.get(rRowIdx);
+                          const isMech = Boolean(rowHunk && !rowHunk.isRelevant);
+                          const splitRowCls = [
+                            hunkIdx !== undefined && hunkIdx === activeHunkIdx
+                              ? "hunk-row-active"
+                              : "",
+                            isMech && rowHunk ? `diff-row-mech diff-row-mech-${rowHunk.category}` : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ");
                           const isCommentOpen =
                             commentTarget &&
                             commentTarget.fileKey === selectedFile.fileKey &&
@@ -2800,11 +2910,7 @@ export function App() {
                             <React.Fragment key={`${sIdx}-${pIdx}`}>
                               <tr
                                 data-hunk-idx={hunkIdx}
-                                className={
-                                  hunkIdx !== undefined && hunkIdx === activeHunkIdx
-                                    ? "hunk-row-active"
-                                    : undefined
-                                }
+                                className={splitRowCls || undefined}
                               >
                                 <td
                                   className={`diff-num ${
@@ -2842,8 +2948,17 @@ export function App() {
                                   className={`diff-code ${wrapCls} ${
                                     r ? (r[0] === "a" ? "row-add" : "") : "cell-empty"
                                   }`}
-                                  dangerouslySetInnerHTML={r ? { __html: rHtml } : undefined}
-                                />
+                                >
+                                  {r && <span dangerouslySetInnerHTML={{ __html: rHtml }} />}
+                                  {hunkIdx !== undefined && isMech && rowHunk && (
+                                    <span
+                                      className={`hunk-tag hunk-tag-${rowHunk.category}`}
+                                      title={rowHunk.detail ?? rowHunk.label}
+                                    >
+                                      {rowHunk.label}
+                                    </span>
+                                  )}
+                                </td>
                               </tr>
                               {rowPending.length > 0 &&
                                 renderInlinePendingComments(rowPending, 4)}
@@ -2884,11 +2999,14 @@ export function App() {
                           const [t, oldN, newN, text] = row;
                           const rowHtml = highlightedRows[absIdx] ?? "";
                           const hunkIdx = hunkStartMap.get(absIdx);
+                          const rowHunk = rowToHunkMap.get(absIdx);
+                          const isMech = Boolean(rowHunk && !rowHunk.isRelevant);
                           const rowCls = [
                             t === "a" ? "row-add" : t === "d" ? "row-del" : "",
                             hunkIdx !== undefined && hunkIdx === activeHunkIdx
                               ? "hunk-row-active"
                               : "",
+                            isMech && rowHunk ? `diff-row-mech diff-row-mech-${rowHunk.category}` : "",
                           ]
                             .filter(Boolean)
                             .join(" ");
@@ -2939,6 +3057,14 @@ export function App() {
                                 <td className={`diff-code ${wrapCls}`}>
                                   <span className={`diff-sign ${signCls}`}>{sign}</span>
                                   <span dangerouslySetInnerHTML={{ __html: rowHtml }} />
+                                  {hunkIdx !== undefined && isMech && rowHunk && (
+                                    <span
+                                      className={`hunk-tag hunk-tag-${rowHunk.category}`}
+                                      title={rowHunk.detail ?? rowHunk.label}
+                                    >
+                                      {rowHunk.label}
+                                    </span>
+                                  )}
                                 </td>
                               </tr>
                               {rowPending.length > 0 &&
