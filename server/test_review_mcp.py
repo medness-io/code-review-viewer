@@ -1,0 +1,284 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#   "fastmcp>=2.0.0",
+# ]
+# ///
+"""Unit tests for review_mcp.py (diff parsing, path traversal guard, review building, persistence)."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+from pathlib import Path
+import subprocess
+import tempfile
+
+SERVER_PATH = Path(__file__).parent / "review_mcp.py"
+spec = importlib.util.spec_from_file_location("review_mcp", SERVER_PATH)
+assert spec and spec.loader
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+def test_parse_unified_diff() -> None:
+    sample = """diff --git a/a.ts b/a.ts
+--- a/a.ts
++++ b/a.ts
+@@ -1,3 +1,4 @@
+ line1
+-old2
++new2
++new3
+ line3
+"""
+    rows, truncated = mod.parse_unified_diff(sample)
+    assert not truncated
+    assert rows == [
+        ["c", 1, 1, "line1"],
+        ["d", 2, None, "old2"],
+        ["a", None, 2, "new2"],
+        ["a", None, 3, "new3"],
+        ["c", 3, 4, "line3"],
+    ]
+
+
+def test_end_to_end_git_repo_and_security() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        mod.DATA_DIR = tmp_path / "data"
+
+        _git(repo, "init")
+        _git(repo, "config", "user.email", "test@example.com")
+        _git(repo, "config", "user.name", "Tester")
+
+        (repo / "src").mkdir()
+        (repo / "src" / "app.ts").write_text("const a = 1;\nconst b = 2;\n", encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", "init")
+
+        # Modify tracked file + add untracked file + add unlisted file
+        (repo / "src" / "app.ts").write_text("const a = 10;\nconst b = 2;\nconst c = 3;\n", encoding="utf-8")
+        (repo / "src" / "new.ts").write_text("export const x = 42;\n", encoding="utf-8")
+        (repo / "extra.txt").write_text("forgot me\n", encoding="utf-8")
+
+        payload = mod._build_review_payload(
+            title="Test Review",
+            summary="All green",
+            repos_in=[{"id": "demo", "name": "demo", "path": str(repo)}],
+            chapters_in=[
+                {
+                    "id": "ch1",
+                    "title": "1. Core",
+                    "goal": "Update app",
+                    "why": "Needs c",
+                    "how": "Add c",
+                    "beforeAfter": "2 -> 3 lines",
+                    "edgeCases": "None",
+                    "files": [
+                        {"repo": "demo", "path": "src/app.ts", "role": "core", "note": "Changed a and added c"},
+                        {"repo": "demo", "path": "src/new.ts", "role": "core", "note": "Added helper"},
+                    ],
+                }
+            ],
+        )
+
+        # Should include both explicit files + auto-detected extra.txt
+        assert payload["totals"]["files"] == 3
+        assert payload["totals"]["core"] == 2
+        assert len(payload["chapters"]) == 2
+        assert payload["chapters"][1]["id"] == "ch_unlisted"
+
+        # Lazy diff for modified file
+        diff_mod = mod.compute_file_diff(str(repo), "src/app.ts")
+        assert diff_mod["gitKind"] == "MOD"
+        assert diff_mod["added"] == 2
+        assert diff_mod["deleted"] == 1
+        assert any(r[0] == "d" and r[3] == "const a = 1;" for r in diff_mod["rows"])
+        assert any(r[0] == "a" and r[3] == "const c = 3;" for r in diff_mod["rows"])
+
+        # Lazy diff for untracked new file
+        diff_new = mod.compute_file_diff(str(repo), "src/new.ts")
+        assert diff_new["gitKind"] == "NEW"
+        assert diff_new["added"] == 1
+        assert diff_new["rows"] == [["a", None, 1, "export const x = 42;"]]
+
+        # Path traversal must be rejected
+        try:
+            mod.compute_file_diff(str(repo), "../../etc/passwd")
+            raise AssertionError("Expected ValueError for path traversal")
+        except ValueError:
+            pass
+
+        # Reviewed persistence round-trip
+        res = mod.set_file_reviewed(payload["reviewKey"], "demo::src/app.ts", True)
+        reviewed = (res.structured_content or {}).get("reviewedKeys", [])
+        assert "demo::src/app.ts" in reviewed
+
+        # Pending review comments persistence round-trip
+        cres = mod.save_review_comments(
+            payload["reviewKey"],
+            [
+                {
+                    "id": "c1",
+                    "fileKey": "demo::src/app.ts",
+                    "path": "src/app.ts",
+                    "line": 1,
+                    "side": "new",
+                    "body": "Use a named constant here.",
+                    "codeSnippet": "const a = 10;",
+                }
+            ],
+        )
+        saved_comments = (cres.structured_content or {}).get("pendingComments", [])
+        assert len(saved_comments) == 1 and saved_comments[0]["id"] == "c1"
+        rebuilt = mod._build_review_payload(
+            title="Test Review",
+            summary="All green",
+            repos_in=[{"id": "demo", "name": "demo", "path": str(repo)}],
+            chapters_in=[
+                {
+                    "id": "ch1",
+                    "title": "1. Core",
+                    "files": [{"repo": "demo", "path": "src/app.ts", "role": "core"}],
+                }
+            ],
+        )
+        assert len(rebuilt["pendingComments"]) == 1
+        cleared = mod.save_review_comments(payload["reviewKey"], [])
+        assert (cleared.structured_content or {}).get("pendingComments") == []
+
+        # Initial stage states should all be unstaged
+        by_key = {f["fileKey"]: f for f in payload["files"]}
+        assert by_key["demo::src/app.ts"]["stageState"] == "unstaged"
+        assert by_key["demo::src/new.ts"]["stageState"] == "unstaged"
+
+        # Explicit stage (modified + untracked new file)
+        stage_res = mod.stage_files(
+            "stage",
+            [
+                {"repoPath": str(repo), "path": "src/app.ts", "fileKey": "demo::src/app.ts"},
+                {"repoPath": str(repo), "path": "src/new.ts", "fileKey": "demo::src/new.ts"},
+            ],
+        )
+        sc = stage_res.structured_content or {}
+        assert sc["changedCount"] == 2
+        assert sc["stageStates"]["demo::src/app.ts"] == "staged"
+        assert sc["stageStates"]["demo::src/new.ts"] == "staged"
+
+        # Modify src/app.ts again so it becomes partially staged (MM) -> default skips it
+        (repo / "src" / "app.ts").write_text("const a = 99;\nconst b = 2;\nconst c = 3;\n", encoding="utf-8")
+        partial_res = mod.stage_files(
+            "unstage",
+            [
+                {"repoPath": str(repo), "path": "src/app.ts", "fileKey": "demo::src/app.ts"},
+                {"repoPath": str(repo), "path": "src/new.ts", "fileKey": "demo::src/new.ts"},
+            ],
+        )
+        psc = partial_res.structured_content or {}
+        assert psc["changedCount"] == 1
+        assert psc["skippedPartial"] == ["demo::src/app.ts"]
+        assert psc["stageStates"]["demo::src/app.ts"] == "partial"
+        assert psc["stageStates"]["demo::src/new.ts"] == "unstaged"
+
+        # Diff scopes on partially staged file (MM):
+        # - unstaged: ONLY delta from staged (const a = 10 -> const a = 99)
+        diff_unstaged = mod.compute_file_diff(str(repo), "src/app.ts", scope="unstaged")
+        assert diff_unstaged["gitKind"] == "MOD"
+        assert diff_unstaged["added"] == 1 and diff_unstaged["deleted"] == 1
+        assert any(r[0] == "d" and r[3] == "const a = 10;" for r in diff_unstaged["rows"])
+        assert any(r[0] == "a" and r[3] == "const a = 99;" for r in diff_unstaged["rows"])
+
+        # - staged: ONLY delta currently in index (const a = 1 -> const a = 10 + const c = 3)
+        diff_staged = mod.compute_file_diff(str(repo), "src/app.ts", scope="staged")
+        assert diff_staged["gitKind"] == "MOD"
+        assert any(r[0] == "d" and r[3] == "const a = 1;" for r in diff_staged["rows"])
+        assert any(r[0] == "a" and r[3] == "const a = 10;" for r in diff_staged["rows"])
+        assert not any(r[3] == "const a = 99;" for r in diff_staged["rows"])
+
+        # Explicit Stage rest (allow_partial=True) stages remaining changes on partial file
+        rest_res = mod.stage_files(
+            "stage",
+            [{"repoPath": str(repo), "path": "src/app.ts", "fileKey": "demo::src/app.ts"}],
+            allow_partial=True,
+        )
+        rsc = rest_res.structured_content or {}
+        assert rsc["changedCount"] == 1
+        assert rsc["stageStates"]["demo::src/app.ts"] == "staged"
+
+        # Now unstaged scope on fully staged file returns CLEAN + helpful scopeNote
+        diff_unstaged_done = mod.compute_file_diff(str(repo), "src/app.ts", scope="unstaged")
+        assert diff_unstaged_done["gitKind"] == "CLEAN"
+        assert diff_unstaged_done["rows"] == []
+        assert "already staged" in (diff_unstaged_done.get("scopeNote") or "")
+
+        # Multi-conversation isolation: even identical title & repo must get distinct reviewKeys
+        res_a = asyncio.run(
+            mod.open_review_guide(
+                title="Same Title Review",
+                repos=[{"id": "demo", "name": "demo", "path": str(repo)}],
+                chapters=[{"id": "c1", "title": "A", "files": [{"repo": "demo", "path": "src/app.ts"}]}],
+                conversation_id="conv-a",
+            )
+        )
+        key_a = (res_a.structured_content or {})["reviewKey"]
+
+        res_b = asyncio.run(
+            mod.open_review_guide(
+                title="Same Title Review",
+                repos=[{"id": "demo", "name": "demo", "path": str(repo)}],
+                chapters=[{"id": "c1", "title": "B", "files": [{"repo": "demo", "path": "src/new.ts"}]}],
+                conversation_id="conv-b",
+            )
+        )
+        key_b = (res_b.structured_content or {})["reviewKey"]
+        assert key_a != key_b
+
+        # Opening empty entrypoint in a fresh conversation (no matching conv_id) returns launcher, NOT conv B
+        res_empty = asyncio.run(mod.open_review_guide())
+        sc_empty = res_empty.structured_content or {}
+        assert sc_empty.get("empty") is True
+        recent_keys = [r["reviewKey"] for r in sc_empty.get("recentReviews", [])]
+        assert key_a in recent_keys and key_b in recent_keys
+
+        # Refreshing review A after B was opened MUST still refresh A (not clobbered by B)
+        ref_a = mod.refresh_review(key_a)
+        assert (ref_a.structured_content or {})["chapters"][0]["title"] == "A"
+
+        # Deleting review B removes it cleanly
+        del_b = mod.delete_saved_review(key_b)
+        remaining = [r["reviewKey"] for r in (del_b.structured_content or {}).get("recentReviews", [])]
+        assert key_b not in remaining and key_a in remaining
+
+        # Raw repo diff opens uncommitted changes directly
+        raw_res = mod.open_raw_repo_diff(str(repo))
+        assert (raw_res.structured_content or {})["totals"]["files"] == 3
+
+        # Persistent settings round-trip across rebuilds
+        assert (raw_res.structured_content or {})["settings"]["syncDoneWithStage"] is False
+        s_res = mod.save_settings({"syncDoneWithStage": True})
+        assert (s_res.structured_content or {})["settings"]["syncDoneWithStage"] is True
+        raw_res2 = mod.open_raw_repo_diff(str(repo))
+        assert (raw_res2.structured_content or {})["settings"]["syncDoneWithStage"] is True
+
+
+def test_file_uri_to_path() -> None:
+    assert mod._file_uri_to_path("file:///Users/alice/my%20repo") == "/Users/alice/my repo"
+    assert mod._file_uri_to_path("file://localhost/Users/alice/repo") == "/Users/alice/repo"
+    assert mod._file_uri_to_path("file:///C:/Users/Alice/repo") == "C:/Users/Alice/repo"
+    assert mod._file_uri_to_path("file:///c%3A/Users/Alice/my%20repo") == "c:/Users/Alice/my repo"
+    assert mod._file_uri_to_path("file://fileserver/share/repo") == "//fileserver/share/repo"
+
+
+if __name__ == "__main__":
+    test_parse_unified_diff()
+    test_file_uri_to_path()
+    test_end_to_end_git_repo_and_security()
+    print("ALL SERVER TESTS PASSED")

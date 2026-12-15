@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "code_review_viewer": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--script",
+        "${PLUGIN_ROOT}/server/review_mcp.py",
+        "--data-dir",
+        "${PLUGIN_DATA}"
+      ]
+    }
+  }
+}

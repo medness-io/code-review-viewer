@@ -1,0 +1,1283 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#   "fastmcp>=2.0.0",
+# ]
+# ///
+"""Global Antigravity MCP App server for interactive Code Review Guides & live Git Diffs."""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+from typing import Any
+from urllib.parse import unquote, urlparse
+
+from fastmcp import Context, FastMCP
+from mcp.types import CallToolResult, TextContent
+
+APP_URI = "ui://code-review-viewer/app.html"
+MAX_FILE_BYTES = 512 * 1024
+MAX_FILE_LINES = 6000
+GIT_TIMEOUT_SEC = 15
+
+DATA_DIR = Path(
+    os.environ.get("CODE_REVIEW_VIEWER_DATA_DIR", "~/.gemini/data/code-review-viewer")
+).expanduser()
+HTML_PATH = Path(
+    os.environ.get("CODE_REVIEW_VIEWER_HTML", str(Path(__file__).parent / "index.html"))
+)
+
+mcp = FastMCP("code-review-viewer")
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _state_file() -> Path:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    return DATA_DIR / "state.json"
+
+
+def _last_review_file() -> Path:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    return DATA_DIR / "last_review.json"
+
+
+def _reviews_store_file() -> Path:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    return DATA_DIR / "reviews.json"
+
+
+MAX_SAVED_REVIEWS = 25
+
+
+def _load_reviews_store() -> dict[str, Any]:
+    store = _load_json(_reviews_store_file(), {"reviews": {}, "byConversation": {}})
+    reviews = store.setdefault("reviews", {})
+    store.setdefault("byConversation", {})
+    if not reviews:
+        legacy = _load_json(_last_review_file(), {})
+        if isinstance(legacy, dict) and legacy.get("reviewKey") and isinstance(legacy.get("rawInput"), dict):
+            key = str(legacy["reviewKey"])
+            reviews[key] = _make_saved_review_record(legacy, conversation_id=None)
+            _save_json(_reviews_store_file(), store)
+    return store
+
+
+def _make_saved_review_record(payload: dict[str, Any], conversation_id: str | None) -> dict[str, Any]:
+    return {
+        "reviewKey": payload["reviewKey"],
+        "title": payload.get("title", "Code Review"),
+        "summary": payload.get("summary", ""),
+        "updatedAt": payload.get("updatedAt") or _now_iso(),
+        "conversationId": conversation_id,
+        "repos": [
+            {
+                "id": r.get("id", ""),
+                "name": r.get("name", ""),
+                "path": r.get("path", ""),
+                "branch": r.get("branch", ""),
+                "head": r.get("head", ""),
+                "baseRef": r.get("baseRef", "HEAD"),
+            }
+            for r in (payload.get("repos") or [])
+        ],
+        "totals": payload.get("totals") or {"files": 0, "core": 0, "added": 0, "deleted": 0},
+        "rawInput": payload.get("rawInput") or {},
+    }
+
+
+def _save_review_record(payload: dict[str, Any], conversation_id: str | None = None) -> None:
+    store = _load_reviews_store()
+    reviews: dict[str, Any] = store.setdefault("reviews", {})
+    by_conv: dict[str, str] = store.setdefault("byConversation", {})
+    key = str(payload["reviewKey"])
+    existing_conv = reviews.get(key, {}).get("conversationId")
+    resolved_conv = conversation_id or existing_conv
+    reviews[key] = _make_saved_review_record(payload, conversation_id=resolved_conv)
+    if resolved_conv:
+        by_conv[resolved_conv] = key
+
+    if len(reviews) > MAX_SAVED_REVIEWS:
+        ordered = sorted(reviews.items(), key=lambda kv: str(kv[1].get("updatedAt", "")), reverse=True)
+        keep_keys = {k for k, _ in ordered[:MAX_SAVED_REVIEWS]}
+        store["reviews"] = {k: v for k, v in reviews.items() if k in keep_keys}
+        store["byConversation"] = {c: rk for c, rk in by_conv.items() if rk in keep_keys}
+
+    _save_json(_reviews_store_file(), store)
+
+
+def _list_recent_reviews() -> list[dict[str, Any]]:
+    store = _load_reviews_store()
+    reviews: dict[str, Any] = store.get("reviews", {})
+    ordered = sorted(reviews.values(), key=lambda r: str(r.get("updatedAt", "")), reverse=True)
+    return [
+        {
+            "reviewKey": r.get("reviewKey", ""),
+            "title": r.get("title", "Code Review"),
+            "summary": r.get("summary", ""),
+            "updatedAt": r.get("updatedAt", ""),
+            "repos": r.get("repos", []),
+            "totals": r.get("totals", {"files": 0, "core": 0, "added": 0, "deleted": 0}),
+        }
+        for r in ordered
+    ]
+
+
+def _extract_conversation_id(ctx: Context | None, explicit_id: str | None = None) -> str | None:
+    if explicit_id and explicit_id.strip():
+        return explicit_id.strip()
+    if ctx is None:
+        return None
+    try:
+        req_ctx = getattr(ctx, "request_context", None)
+        meta = getattr(req_ctx, "meta", None) if req_ctx else None
+        if meta is None:
+            return None
+        meta_dict = meta.model_dump() if hasattr(meta, "model_dump") else (meta if isinstance(meta, dict) else vars(meta))
+        for k in ("conversationId", "conversation_id", "com.google.antigravity/conversationId", "threadId"):
+            val = meta_dict.get(k)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+    except Exception:
+        pass
+    return None
+
+
+def _file_uri_to_path(uri: str) -> str:
+    parsed = urlparse(uri)
+    path = unquote(parsed.path)
+    if parsed.netloc and parsed.netloc.lower() != "localhost":
+        return f"//{parsed.netloc}{path}"
+    if re.match(r"^/[A-Za-z]:/", path):
+        return path[1:]
+    return path
+
+
+async def _detect_workspace_repos(ctx: Context | None) -> list[dict[str, Any]]:
+    """Best-effort discovery of git repositories from MCP client roots (if supported by host)."""
+    roots_paths: list[str] = []
+    if ctx is not None:
+        try:
+            session = getattr(ctx, "session", None)
+            if session and hasattr(session, "list_roots"):
+                roots_res = await session.list_roots()
+                for root in getattr(roots_res, "roots", []) or []:
+                    uri = str(getattr(root, "uri", "") or "")
+                    if uri.startswith("file://"):
+                        roots_paths.append(_file_uri_to_path(uri))
+        except Exception:
+            pass
+
+    seen: set[str] = set()
+    detected: list[dict[str, Any]] = []
+    for raw in roots_paths:
+        try:
+            repo_root = _resolve_repo_root(raw)
+        except Exception:
+            continue
+        key = str(repo_root)
+        if key in seen:
+            continue
+        seen.add(key)
+        porcelain = _get_porcelain_stage_map(repo_root)
+        detected.append(
+            {
+                "name": repo_root.name,
+                "path": key,
+                "branch": _git_branch_name(repo_root),
+                "head": _git_head_short(repo_root),
+                "dirtyCount": len(porcelain),
+            }
+        )
+    return detected
+
+
+def _load_json(path: Path, default: dict[str, Any]) -> dict[str, Any]:
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return dict(default)
+
+
+def _save_json(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _run_git(repo_path: Path, args: list[str]) -> tuple[int, str, str]:
+    proc = subprocess.run(
+        ["git", "-C", str(repo_path), *args],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=GIT_TIMEOUT_SEC,
+    )
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def _resolve_repo_root(raw_path: str) -> Path:
+    p = Path(os.path.expanduser(raw_path)).resolve()
+    if not p.is_dir():
+        raise ValueError(f"Repository directory does not exist: {raw_path}")
+    rc, out, err = _run_git(p, ["rev-parse", "--show-toplevel"])
+    if rc != 0 or not out.strip():
+        raise ValueError(f"Not a git repository: {raw_path} ({err.strip()})")
+    return Path(out.strip()).resolve()
+
+
+def _validate_base_ref(base_ref: str) -> str:
+    clean = (base_ref or "HEAD").strip()
+    if not clean or clean.startswith("-") or not re.fullmatch(r"[A-Za-z0-9._/@~^{}-]+", clean):
+        raise ValueError(f"Invalid git ref: {base_ref!r}")
+    return clean
+
+
+def _safe_file_path(repo_root: Path, rel_path: str) -> tuple[str, Path]:
+    clean = rel_path.strip().lstrip("/")
+    if not clean or "\x00" in clean:
+        raise ValueError("Invalid file path.")
+    target = (repo_root / clean).resolve()
+    try:
+        rel_norm = target.relative_to(repo_root).as_posix()
+    except ValueError as exc:
+        raise ValueError(f"Path escapes repository root: {rel_path}") from exc
+    return rel_norm, target
+
+
+def _git_head_short(repo_root: Path) -> str:
+    rc, out, _ = _run_git(repo_root, ["rev-parse", "--short", "HEAD"])
+    return out.strip() if rc == 0 else "no-head"
+
+
+def _git_branch_name(repo_root: Path) -> str:
+    rc, out, _ = _run_git(repo_root, ["rev-parse", "--abbrev-ref", "HEAD"])
+    return out.strip() if rc == 0 else "HEAD"
+
+
+def _parse_stage_state(code: str) -> str:
+    """Classify two-character `git status --porcelain=v1` XY code into stage state."""
+    if len(code) < 2 or code == "??":
+        return "unstaged"
+    x, y = code[0], code[1]
+    staged_codes = {"M", "A", "D", "R", "C"}
+    if x in staged_codes and y == " ":
+        return "staged"
+    if x in staged_codes and y != " ":
+        return "partial"
+    return "unstaged"
+
+
+def _get_porcelain_stage_map(repo_root: Path) -> dict[str, tuple[str, str]]:
+    """Return map of rel_path -> (porcelain_XY_code, stageState) for working tree changes."""
+    rc, out, _ = _run_git(repo_root, ["-c", "core.quotepath=false", "status", "--porcelain=v1", "-uall"])
+    entries: dict[str, tuple[str, str]] = {}
+    if rc != 0:
+        return entries
+    for line in out.splitlines():
+        if len(line) < 4:
+            continue
+        code = line[:2]
+        rel = line[3:]
+        if " -> " in rel:
+            rel = rel.split(" -> ", 1)[1]
+        if rel.startswith('"') and rel.endswith('"'):
+            rel = rel[1:-1]
+        entries[rel] = (code, _parse_stage_state(code))
+    return entries
+
+
+def _get_repo_status_map(repo_root: Path, base_ref: str = "HEAD") -> dict[str, dict[str, Any]]:
+    """Return map of rel_path -> {gitKind, stageState, added, deleted, isBinary}."""
+    base_ref = _validate_base_ref(base_ref)
+    result: dict[str, dict[str, Any]] = {}
+    porcelain = _get_porcelain_stage_map(repo_root)
+
+    rc_ns, out_ns, _ = _run_git(repo_root, ["-c", "core.quotepath=false", "diff", base_ref, "--numstat"])
+    numstat: dict[str, tuple[int, int, bool]] = {}
+    if rc_ns == 0:
+        for line in out_ns.splitlines():
+            parts = line.split("\t")
+            if len(parts) == 3:
+                a_raw, d_raw, path_raw = parts
+                is_bin = a_raw == "-" or d_raw == "-"
+                a_val = 0 if is_bin else int(a_raw)
+                d_val = 0 if is_bin else int(d_raw)
+                numstat[path_raw] = (a_val, d_val, is_bin)
+
+    if base_ref == "HEAD":
+        for rel, (code, stage_state) in porcelain.items():
+            if code == "??":
+                target = repo_root / rel
+                is_bin = False
+                added = 0
+                if target.is_file():
+                    raw = target.read_bytes()[:MAX_FILE_BYTES]
+                    is_bin = b"\x00" in raw
+                    if not is_bin:
+                        added = len(raw.decode("utf-8", errors="replace").splitlines())
+                result[rel] = {
+                    "gitKind": "NEW",
+                    "stageState": stage_state,
+                    "added": added,
+                    "deleted": 0,
+                    "isBinary": is_bin,
+                }
+            elif "D" in code:
+                a_val, d_val, is_bin = numstat.get(rel, (0, 0, False))
+                result[rel] = {
+                    "gitKind": "DEL",
+                    "stageState": stage_state,
+                    "added": a_val,
+                    "deleted": d_val,
+                    "isBinary": is_bin,
+                }
+            else:
+                a_val, d_val, is_bin = numstat.get(rel, (0, 0, False))
+                git_kind = "NEW" if "A" in code else "MOD"
+                result[rel] = {
+                    "gitKind": git_kind,
+                    "stageState": stage_state,
+                    "added": a_val,
+                    "deleted": d_val,
+                    "isBinary": is_bin,
+                }
+    else:
+        rc_ns2, out_ns2, _ = _run_git(
+            repo_root, ["-c", "core.quotepath=false", "diff", base_ref, "--name-status"]
+        )
+        if rc_ns2 == 0:
+            for line in out_ns2.splitlines():
+                parts = line.split("\t")
+                if len(parts) < 2:
+                    continue
+                st_code = parts[0]
+                rel = parts[-1]
+                a_val, d_val, is_bin = numstat.get(rel, (0, 0, False))
+                git_kind = "NEW" if st_code.startswith("A") else "DEL" if st_code.startswith("D") else "MOD"
+                stage_state = porcelain[rel][1] if rel in porcelain else "clean"
+                result[rel] = {
+                    "gitKind": git_kind,
+                    "stageState": stage_state,
+                    "added": a_val,
+                    "deleted": d_val,
+                    "isBinary": is_bin,
+                }
+
+    return result
+
+
+def parse_unified_diff(diff_text: str, max_lines: int = MAX_FILE_LINES) -> tuple[list[list[Any]], bool]:
+    """Parse `git diff -U99999` into compact rows: [type, oldLine, newLine, text]."""
+    rows: list[list[Any]] = []
+    old_ln = 0
+    new_ln = 0
+    in_hunk = False
+    truncated = False
+
+    for raw in diff_text.splitlines():
+        if raw.startswith("@@ "):
+            m = re.match(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@", raw)
+            if m:
+                old_ln = int(m.group(1))
+                new_ln = int(m.group(2))
+                in_hunk = True
+            continue
+        if not in_hunk:
+            continue
+        if raw.startswith("\\ No newline at end of file"):
+            continue
+        if len(rows) >= max_lines:
+            truncated = True
+            break
+        if raw.startswith("+"):
+            rows.append(["a", None, new_ln, raw[1:]])
+            new_ln += 1
+        elif raw.startswith("-"):
+            rows.append(["d", old_ln, None, raw[1:]])
+            old_ln += 1
+        elif raw.startswith(" "):
+            rows.append(["c", old_ln, new_ln, raw[1:]])
+            old_ln += 1
+            new_ln += 1
+        else:
+            rows.append(["c", old_ln, new_ln, raw])
+            old_ln += 1
+            new_ln += 1
+
+    return rows, truncated
+
+
+EMPTY_TREE_HASH = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+
+def _read_disk_as_rows(
+    target: Path,
+    row_type: str,
+) -> tuple[list[list[Any]], bool, bool]:
+    """Read a file from disk into diff rows (`a` or `c`). Returns (rows, is_binary, truncated)."""
+    if not target.is_file():
+        return [], False, False
+    raw_bytes = target.read_bytes()
+    if b"\x00" in raw_bytes[:8192]:
+        return [], True, False
+    truncated = len(raw_bytes) > MAX_FILE_BYTES
+    lines = raw_bytes[:MAX_FILE_BYTES].decode("utf-8", errors="replace").splitlines()
+    if len(lines) > MAX_FILE_LINES:
+        lines = lines[:MAX_FILE_LINES]
+        truncated = True
+    if row_type == "a":
+        rows = [["a", None, idx + 1, ln] for idx, ln in enumerate(lines)]
+    else:
+        rows = [["c", idx + 1, idx + 1, ln] for idx, ln in enumerate(lines)]
+    return rows, False, truncated
+
+
+def _diff_response(
+    repo_root: Path,
+    rel_norm: str,
+    git_kind: str,
+    scope: str,
+    rows: list[list[Any]],
+    *,
+    is_binary: bool = False,
+    truncated: bool = False,
+    scope_note: str | None = None,
+) -> dict[str, Any]:
+    added = sum(1 for r in rows if r[0] == "a")
+    deleted = sum(1 for r in rows if r[0] == "d")
+    res: dict[str, Any] = {
+        "repoPath": str(repo_root),
+        "path": rel_norm,
+        "gitKind": git_kind,
+        "scope": scope,
+        "added": added,
+        "deleted": deleted,
+        "isBinary": is_binary,
+        "truncated": truncated,
+        "rows": rows,
+    }
+    if scope_note:
+        res["scopeNote"] = scope_note
+    return res
+
+
+def compute_file_diff(
+    repo_path: str,
+    rel_path: str,
+    base_ref: str = "HEAD",
+    scope: str = "head",
+) -> dict[str, Any]:
+    repo_root = _resolve_repo_root(repo_path)
+    base_ref = _validate_base_ref(base_ref)
+    clean_scope = (scope or "head").strip().lower()
+    if clean_scope not in ("head", "unstaged", "staged"):
+        raise ValueError(f"Unsupported diff scope: {scope!r}")
+    rel_norm, target = _safe_file_path(repo_root, rel_path)
+
+    porcelain = _get_porcelain_stage_map(repo_root)
+    xy_code, stage_state = porcelain.get(rel_norm, ("  ", "clean"))
+    status_map = _get_repo_status_map(repo_root, base_ref)
+    meta = status_map.get(rel_norm)
+
+    if clean_scope == "staged":
+        if xy_code == "??" or stage_state in ("unstaged", "clean"):
+            return _diff_response(
+                repo_root,
+                rel_norm,
+                "CLEAN",
+                "staged",
+                [],
+                scope_note="No staged changes in this file yet.",
+            )
+        has_head = _run_git(repo_root, ["rev-parse", "--verify", "HEAD"])[0] == 0
+        cached_ref = "HEAD" if has_head else EMPTY_TREE_HASH
+        rc, diff_out, _ = _run_git(repo_root, ["diff", "-U99999", "--cached", cached_ref, "--", rel_norm])
+        if rc == 0 and diff_out.strip():
+            is_binary = "Binary files " in diff_out[:400] or "GIT binary patch" in diff_out[:400]
+            git_kind = "NEW" if xy_code.startswith("A") else "DEL" if xy_code.startswith("D") else "MOD"
+            if is_binary:
+                return _diff_response(repo_root, rel_norm, git_kind, "staged", [], is_binary=True)
+            rows, truncated = parse_unified_diff(diff_out)
+            return _diff_response(repo_root, rel_norm, git_kind, "staged", rows, truncated=truncated)
+        return _diff_response(
+            repo_root,
+            rel_norm,
+            "CLEAN",
+            "staged",
+            [],
+            scope_note="No staged changes in this file yet.",
+        )
+
+    if clean_scope == "unstaged":
+        if xy_code == "??":
+            rows, is_bin, truncated = _read_disk_as_rows(target, "a")
+            return _diff_response(
+                repo_root, rel_norm, "NEW", "unstaged", rows, is_binary=is_bin, truncated=truncated
+            )
+        if stage_state in ("staged", "clean"):
+            note = (
+                "All changes in this file are already staged."
+                if stage_state == "staged"
+                else "No unstaged changes in this file."
+            )
+            return _diff_response(repo_root, rel_norm, "CLEAN", "unstaged", [], scope_note=note)
+        rc, diff_out, _ = _run_git(repo_root, ["diff", "-U99999", "--", rel_norm])
+        if rc == 0 and diff_out.strip():
+            is_binary = "Binary files " in diff_out[:400] or "GIT binary patch" in diff_out[:400]
+            git_kind = "DEL" if xy_code.endswith("D") else "MOD"
+            if is_binary:
+                return _diff_response(repo_root, rel_norm, git_kind, "unstaged", [], is_binary=True)
+            rows, truncated = parse_unified_diff(diff_out)
+            return _diff_response(repo_root, rel_norm, git_kind, "unstaged", rows, truncated=truncated)
+        return _diff_response(
+            repo_root,
+            rel_norm,
+            "CLEAN",
+            "unstaged",
+            [],
+            scope_note="All changes in this file are already staged.",
+        )
+
+    # Default scope == "head" (working tree vs base_ref)
+    if meta and meta["gitKind"] == "NEW" and not _is_tracked(repo_root, rel_norm):
+        rows, is_bin, truncated = _read_disk_as_rows(target, "a")
+        return _diff_response(
+            repo_root, rel_norm, "NEW", "head", rows, is_binary=is_bin, truncated=truncated
+        )
+
+    rc, diff_out, _ = _run_git(repo_root, ["diff", "-U99999", base_ref, "--", rel_norm])
+    if rc == 0 and diff_out.strip():
+        is_binary = "Binary files " in diff_out[:400] or "GIT binary patch" in diff_out[:400]
+        git_kind = meta["gitKind"] if meta else "MOD"
+        if is_binary:
+            return _diff_response(repo_root, rel_norm, git_kind, "head", [], is_binary=True)
+        rows, truncated = parse_unified_diff(diff_out)
+        return _diff_response(repo_root, rel_norm, git_kind, "head", rows, truncated=truncated)
+
+    # Unchanged file fallback: return full file as context rows so the viewer still works
+    if target.is_file():
+        rows, is_bin, truncated = _read_disk_as_rows(target, "c")
+        return _diff_response(
+            repo_root, rel_norm, "CLEAN", "head", rows, is_binary=is_bin, truncated=truncated
+        )
+
+    return _diff_response(repo_root, rel_norm, meta["gitKind"] if meta else "DEL", "head", [])
+
+
+def _is_tracked(repo_root: Path, rel_norm: str) -> bool:
+    rc, _, _ = _run_git(repo_root, ["ls-files", "--error-unmatch", "--", rel_norm])
+    return rc == 0
+
+
+def _compute_review_key(
+    repos: list[dict[str, Any]],
+    title: str,
+    conversation_id: str | None = None,
+) -> str:
+    h = hashlib.sha256()
+    h.update(f"{conversation_id or ''}|{title}".encode("utf-8"))
+    for r in sorted(repos, key=lambda x: x["path"]):
+        h.update(f"|{r['path']}:{r.get('head', '')}:{r.get('baseRef', 'HEAD')}".encode("utf-8"))
+    return h.hexdigest()[:16]
+
+
+def _normalize_role(role: str | None, path: str) -> str:
+    clean = (role or "").strip().lower()
+    if clean in ("core", "plumbing", "test", "infra"):
+        return clean
+    low = path.lower()
+    if ".test." in low or "_test." in low or "/tests/" in low or low.endswith(".spec.ts"):
+        return "test"
+    if low.endswith((".tf", ".yaml", ".yml", ".toml", ".json")) or "config/" in low:
+        return "infra"
+    return "plumbing"
+
+
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "syncDoneWithStage": False,
+    "autoAdvanceOnDone": True,
+}
+
+
+def _load_settings(state: dict[str, Any]) -> dict[str, Any]:
+    raw = state.get("settings")
+    merged = dict(DEFAULT_SETTINGS)
+    if isinstance(raw, dict):
+        if "syncDoneWithStage" in raw:
+            merged["syncDoneWithStage"] = bool(raw["syncDoneWithStage"])
+        if "autoAdvanceOnDone" in raw:
+            merged["autoAdvanceOnDone"] = bool(raw["autoAdvanceOnDone"])
+    return merged
+
+
+def _build_review_payload(
+    title: str | None,
+    summary: str | None,
+    repos_in: list[dict[str, Any]] | None,
+    chapters_in: list[dict[str, Any]] | None,
+    include_unlisted: bool = True,
+    conversation_id: str | None = None,
+) -> dict[str, Any]:
+    resolved_repos: list[dict[str, Any]] = []
+    repo_by_id: dict[str, dict[str, Any]] = {}
+    status_by_repo: dict[str, dict[str, dict[str, Any]]] = {}
+
+    for idx, raw_repo in enumerate(repos_in or []):
+        raw_path = str(raw_repo.get("path", "")).strip()
+        if not raw_path:
+            continue
+        root = _resolve_repo_root(raw_path)
+        base_ref = _validate_base_ref(str(raw_repo.get("baseRef") or "HEAD"))
+        repo_id = str(raw_repo.get("id") or root.name or f"repo_{idx}").strip()
+        repo_name = str(raw_repo.get("name") or root.name).strip()
+        entry = {
+            "id": repo_id,
+            "name": repo_name,
+            "path": str(root),
+            "baseRef": base_ref,
+            "head": _git_head_short(root),
+            "branch": _git_branch_name(root),
+        }
+        resolved_repos.append(entry)
+        repo_by_id[repo_id] = entry
+        repo_by_id[str(root)] = entry
+        status_by_repo[repo_id] = _get_repo_status_map(root, base_ref)
+
+    default_repo = resolved_repos[0] if resolved_repos else None
+    seen_file_keys: set[str] = set()
+    files_flat: list[dict[str, Any]] = []
+    chapters_out: list[dict[str, Any]] = []
+
+    def add_file(
+        chapter_id: str,
+        chapter_title: str,
+        repo_entry: dict[str, Any],
+        rel_path: str,
+        role: str | None,
+        note: str,
+    ) -> int:
+        repo_root = Path(repo_entry["path"])
+        rel_norm, target = _safe_file_path(repo_root, rel_path)
+        file_key = f"{repo_entry['id']}::{rel_norm}"
+        seen_file_keys.add(file_key)
+
+        st = status_by_repo.get(repo_entry["id"], {}).get(rel_norm)
+        git_kind = st["gitKind"] if st else ("CLEAN" if target.is_file() else "DEL")
+        stage_state = st["stageState"] if st else "clean"
+        added = st["added"] if st else 0
+        deleted = st["deleted"] if st else 0
+        is_binary = st["isBinary"] if st else False
+
+        idx = len(files_flat)
+        display_name = rel_norm[4:] if rel_norm.startswith("src/") else rel_norm
+        files_flat.append(
+            {
+                "idx": idx,
+                "fileKey": file_key,
+                "chapterId": chapter_id,
+                "chapterTitle": chapter_title,
+                "repoId": repo_entry["id"],
+                "repoName": repo_entry["name"],
+                "repoPath": repo_entry["path"],
+                "baseRef": repo_entry["baseRef"],
+                "path": rel_norm,
+                "displayName": display_name,
+                "basename": Path(rel_norm).name,
+                "absPath": str(target),
+                "role": _normalize_role(role, rel_norm),
+                "gitKind": git_kind,
+                "stageState": stage_state,
+                "added": added,
+                "deleted": deleted,
+                "isBinary": is_binary,
+                "note": note.strip(),
+            }
+        )
+        return idx
+
+    for ch_idx, raw_ch in enumerate(chapters_in or []):
+        ch_id = str(raw_ch.get("id") or f"ch{ch_idx + 1}")
+        ch_title = str(raw_ch.get("title") or f"Chapter {ch_idx + 1}")
+        ch_file_indices: list[int] = []
+
+        for rf in raw_ch.get("files") or []:
+            if isinstance(rf, str):
+                rf = {"path": rf}
+            rel_path = str(rf.get("path") or "").strip()
+            if not rel_path:
+                continue
+            repo_ref = str(rf.get("repo") or rf.get("repoId") or "").strip()
+            repo_entry = repo_by_id.get(repo_ref) or default_repo
+            if not repo_entry:
+                continue
+            f_idx = add_file(
+                chapter_id=ch_id,
+                chapter_title=ch_title,
+                repo_entry=repo_entry,
+                rel_path=rel_path,
+                role=rf.get("role"),
+                note=str(rf.get("note") or ""),
+            )
+            ch_file_indices.append(f_idx)
+
+        if not ch_file_indices:
+            continue
+
+        ch_added = sum(files_flat[i]["added"] for i in ch_file_indices)
+        ch_deleted = sum(files_flat[i]["deleted"] for i in ch_file_indices)
+        chapters_out.append(
+            {
+                "id": ch_id,
+                "title": ch_title,
+                "goal": str(raw_ch.get("goal") or ""),
+                "why": str(raw_ch.get("why") or ""),
+                "how": str(raw_ch.get("how") or ""),
+                "beforeAfter": str(raw_ch.get("beforeAfter") or ""),
+                "edgeCases": str(raw_ch.get("edgeCases") or ""),
+                "added": ch_added,
+                "deleted": ch_deleted,
+                "fileIndices": ch_file_indices,
+            }
+        )
+
+    # Auto-append any uncommitted files not explicitly placed in a chapter so nothing is silently omitted.
+    if include_unlisted:
+        unlisted_indices: list[int] = []
+        ch_id = "ch_unlisted"
+        ch_title = (
+            "Uncommitted Changes"
+            if not chapters_out
+            else "Other Uncommitted Files (Not in Guide Chapters)"
+        )
+        for repo_entry in resolved_repos:
+            for rel_path in sorted(status_by_repo.get(repo_entry["id"], {}).keys()):
+                if f"{repo_entry['id']}::{rel_path}" in seen_file_keys:
+                    continue
+                f_idx = add_file(
+                    chapter_id=ch_id,
+                    chapter_title=ch_title,
+                    repo_entry=repo_entry,
+                    rel_path=rel_path,
+                    role=None,
+                    note="Uncommitted file detected in git status.",
+                )
+                unlisted_indices.append(f_idx)
+        if unlisted_indices:
+            chapters_out.append(
+                {
+                    "id": ch_id,
+                    "title": ch_title,
+                    "goal": "Additional uncommitted files detected in git status.",
+                    "why": "Automatically included so every local modification is visible during review.",
+                    "how": "",
+                    "beforeAfter": "",
+                    "edgeCases": "Check whether these belong in this commit or should stay unstaged.",
+                    "added": sum(files_flat[i]["added"] for i in unlisted_indices),
+                    "deleted": sum(files_flat[i]["deleted"] for i in unlisted_indices),
+                    "fileIndices": unlisted_indices,
+                }
+            )
+
+    clean_title = (title or "").strip() or (
+        f"Code Review — {', '.join(r['name'] for r in resolved_repos)}"
+        if resolved_repos
+        else "Code Review Viewer"
+    )
+    review_key = _compute_review_key(resolved_repos, clean_title, conversation_id=conversation_id)
+    state = _load_json(_state_file(), {"reviewed": {}, "comments": {}, "settings": {}})
+    reviewed_list = list(state.get("reviewed", {}).get(review_key, []))
+    pending_comments = list(state.get("comments", {}).get(review_key, []))
+    settings = _load_settings(state)
+
+    total_added = sum(f["added"] for f in files_flat)
+    total_deleted = sum(f["deleted"] for f in files_flat)
+    core_count = sum(1 for f in files_flat if f["role"] == "core")
+
+    return {
+        "reviewKey": review_key,
+        "title": clean_title,
+        "summary": (summary or "").strip(),
+        "updatedAt": _now_iso(),
+        "repos": resolved_repos,
+        "totals": {
+            "files": len(files_flat),
+            "core": core_count,
+            "added": total_added,
+            "deleted": total_deleted,
+        },
+        "chapters": chapters_out,
+        "files": files_flat,
+        "reviewedKeys": reviewed_list,
+        "pendingComments": pending_comments,
+        "settings": settings,
+        "rawInput": {
+            "title": clean_title,
+            "summary": (summary or "").strip(),
+            "repos": repos_in or [],
+            "chapters": chapters_in or [],
+            "includeUnlisted": include_unlisted,
+        },
+    }
+
+
+def _strip_raw_input(payload: dict[str, Any]) -> dict[str, Any]:
+    public = {k: v for k, v in payload.items() if k != "rawInput"}
+    public["recentReviews"] = _list_recent_reviews()
+    return public
+
+
+def _rebuild_saved_review(review_key: str) -> dict[str, Any] | None:
+    store = _load_reviews_store()
+    rec = store.get("reviews", {}).get(review_key)
+    if not isinstance(rec, dict):
+        return None
+    raw = rec.get("rawInput") if isinstance(rec.get("rawInput"), dict) else None
+    if not raw or not raw.get("repos"):
+        return None
+    payload = _build_review_payload(
+        title=raw.get("title"),
+        summary=raw.get("summary"),
+        repos_in=raw.get("repos"),
+        chapters_in=raw.get("chapters"),
+        include_unlisted=bool(raw.get("includeUnlisted", True)),
+        conversation_id=rec.get("conversationId"),
+    )
+    _save_review_record(payload, conversation_id=rec.get("conversationId"))
+    return payload
+
+
+@mcp.resource(
+    APP_URI,
+    name="Code Review Viewer App",
+    mime_type="text/html;profile=mcp-app",
+    meta={"ui": {"prefersBorder": False}},
+)
+def review_app_html() -> str:
+    if HTML_PATH.is_file():
+        return HTML_PATH.read_text(encoding="utf-8")
+    return "<html><body><h2>Code Review Viewer UI not built yet. Run npm run build in ui/.</h2></body></html>"
+
+
+@mcp.tool(
+    name="open_review_guide",
+    title="Code Review",
+    meta={
+        "ui": {"resourceUri": APP_URI},
+        "com.google.antigravity/ui": {
+            "entrypoints": [
+                {"type": "aux_pane", "title": "Code Review", "hideFloatingComposer": True},
+                {"type": "global", "title": "Code Review"},
+            ]
+        },
+    },
+)
+async def open_review_guide(
+    title: str | None = None,
+    summary: str | None = None,
+    repos: list[dict[str, Any]] | None = None,
+    chapters: list[dict[str, Any]] | None = None,
+    include_unlisted: bool = True,
+    conversation_id: str | None = None,
+    ctx: Context | None = None,
+) -> CallToolResult:
+    """Open the interactive Code Review Viewer with structured chapters and lazy-loaded live git diffs.
+
+    When called with no arguments (e.g. from the sidebar or '+' pane menu), restores the review
+    belonging to the active conversation (if matched), or opens the Review Launcher showing
+    detected workspace repos and recent saved reviews without leaking another conversation's diff.
+    """
+    conv_id = _extract_conversation_id(ctx, explicit_id=conversation_id)
+
+    if not repos and not chapters:
+        store = _load_reviews_store()
+        matched_key = store.get("byConversation", {}).get(conv_id) if conv_id else None
+        if matched_key:
+            try:
+                payload = _rebuild_saved_review(matched_key)
+                if payload:
+                    public = _strip_raw_input(payload)
+                    return CallToolResult(
+                        content=[
+                            TextContent(
+                                type="text",
+                                text=(
+                                    f"Restored Code Review '{public['title']}' "
+                                    f"({public['totals']['files']} files, +{public['totals']['added']} / -{public['totals']['deleted']})."
+                                ),
+                            )
+                        ],
+                        structuredContent=public,
+                    )
+            except Exception as exc:
+                return CallToolResult(
+                    content=[TextContent(type="text", text=f"Could not restore conversation review: {exc}")],
+                    structuredContent={
+                        "empty": True,
+                        "error": str(exc),
+                        "recentReviews": _list_recent_reviews(),
+                        "detectedRepos": await _detect_workspace_repos(ctx),
+                    },
+                )
+
+        recent = _list_recent_reviews()
+        detected = await _detect_workspace_repos(ctx)
+        return CallToolResult(
+            content=[
+                TextContent(
+                    type="text",
+                    text=(
+                        f"Code Review Viewer launcher opened ({len(recent)} saved review(s), "
+                        f"{len(detected)} detected workspace repo(s))."
+                    ),
+                )
+            ],
+            structuredContent={
+                "empty": True,
+                "recentReviews": recent,
+                "detectedRepos": detected,
+            },
+        )
+
+    payload = _build_review_payload(
+        title=title,
+        summary=summary,
+        repos_in=repos,
+        chapters_in=chapters,
+        include_unlisted=include_unlisted,
+        conversation_id=conv_id,
+    )
+    _save_review_record(payload, conversation_id=conv_id)
+    public = _strip_raw_input(payload)
+
+    text_summary = (
+        f"Opened Code Review Viewer: '{public['title']}' — "
+        f"{public['totals']['files']} files ({public['totals']['core']} core), "
+        f"+{public['totals']['added']} / -{public['totals']['deleted']} lines across {len(public['chapters'])} chapters."
+    )
+    return CallToolResult(
+        content=[TextContent(type="text", text=text_summary)],
+        structuredContent=public,
+    )
+
+
+@mcp.tool(
+    name="get_file_diff",
+    meta={"ui": {"visibility": ["app"]}},
+)
+def get_file_diff(
+    repo_path: str,
+    file_path: str,
+    base_ref: str = "HEAD",
+    scope: str = "head",
+) -> CallToolResult:
+    """Lazy-load full line-by-line git diff for a single file (scope: 'head' | 'unstaged' | 'staged')."""
+    diff_data = compute_file_diff(
+        repo_path=repo_path,
+        rel_path=file_path,
+        base_ref=base_ref,
+        scope=scope,
+    )
+    return CallToolResult(
+        content=[
+            TextContent(
+                type="text",
+                text=f"{diff_data['path']} [{diff_data['scope']}] ({diff_data['gitKind']} +{diff_data['added']} -{diff_data['deleted']})",
+            )
+        ],
+        structuredContent=diff_data,
+    )
+
+
+@mcp.tool(
+    name="set_file_reviewed",
+    meta={"ui": {"visibility": ["app"]}},
+)
+def set_file_reviewed(
+    review_key: str,
+    file_key: str,
+    reviewed: bool,
+) -> CallToolResult:
+    """Persist reviewed checkbox state for a file in the current review session."""
+    state = _load_json(_state_file(), {"reviewed": {}})
+    reviewed_map = state.setdefault("reviewed", {})
+    current = set(reviewed_map.get(review_key, []))
+    if reviewed:
+        current.add(file_key)
+    else:
+        current.discard(file_key)
+    reviewed_list = sorted(current)
+    reviewed_map[review_key] = reviewed_list
+    _save_json(_state_file(), state)
+    return CallToolResult(
+        content=[TextContent(type="text", text=f"Saved reviewed={reviewed} for {file_key}")],
+        structuredContent={"reviewKey": review_key, "reviewedKeys": reviewed_list},
+    )
+
+
+@mcp.tool(
+    name="save_settings",
+    meta={"ui": {"visibility": ["app"]}},
+)
+def save_settings(settings: dict[str, Any]) -> CallToolResult:
+    """Persist global Code Review Viewer preferences across sessions and review switches."""
+    state = _load_json(_state_file(), {"reviewed": {}, "comments": {}, "settings": {}})
+    current = _load_settings(state)
+    if isinstance(settings, dict):
+        if "syncDoneWithStage" in settings:
+            current["syncDoneWithStage"] = bool(settings["syncDoneWithStage"])
+        if "autoAdvanceOnDone" in settings:
+            current["autoAdvanceOnDone"] = bool(settings["autoAdvanceOnDone"])
+    state["settings"] = current
+    _save_json(_state_file(), state)
+    return CallToolResult(
+        content=[TextContent(type="text", text=f"Saved settings: {json.dumps(current)}")],
+        structuredContent={"settings": current},
+    )
+
+
+@mcp.tool(
+    name="save_review_comments",
+    meta={"ui": {"visibility": ["app"]}},
+)
+def save_review_comments(
+    review_key: str,
+    comments: list[dict[str, Any]],
+) -> CallToolResult:
+    """Persist pending inline review comments for a review session so drafts survive reloads."""
+    clean_key = (review_key or "").strip()
+    if not clean_key:
+        raise ValueError("review_key is required")
+    sanitized: list[dict[str, Any]] = []
+    for c in comments or []:
+        if not isinstance(c, dict):
+            continue
+        body = str(c.get("body") or "").strip()
+        if not body:
+            continue
+        sanitized.append(
+            {
+                "id": str(c.get("id") or ""),
+                "fileKey": str(c.get("fileKey") or ""),
+                "path": str(c.get("path") or ""),
+                "line": int(c.get("line") or 0),
+                "side": "old" if c.get("side") == "old" else "new",
+                "body": body,
+                "codeSnippet": str(c.get("codeSnippet") or "")[:300],
+                "createdAt": str(c.get("createdAt") or _now_iso()),
+            }
+        )
+    state = _load_json(_state_file(), {"reviewed": {}, "comments": {}})
+    comments_map = state.setdefault("comments", {})
+    if sanitized:
+        comments_map[clean_key] = sanitized
+    else:
+        comments_map.pop(clean_key, None)
+    _save_json(_state_file(), state)
+    return CallToolResult(
+        content=[TextContent(type="text", text=f"Saved {len(sanitized)} pending comment(s).")],
+        structuredContent={"reviewKey": clean_key, "pendingComments": sanitized},
+    )
+
+
+@mcp.tool(
+    name="stage_files",
+    meta={"ui": {"visibility": ["app"]}},
+)
+def stage_files(
+    action: str,
+    files: list[dict[str, str]],
+    allow_partial: bool = False,
+) -> CallToolResult:
+    """Explicitly stage (`git add`) or unstage (`git reset HEAD`) selected files.
+
+    Partially staged files (`MM` / `AM` / `MD` in `git status`) are skipped by default
+    so bulk actions never clobber hunk-level staging (`git add -p`). Pass `allow_partial=True`
+    for explicit per-file 'Stage rest' (`action='stage'`).
+    """
+    clean_action = (action or "").strip().lower()
+    if clean_action not in ("stage", "unstage"):
+        raise ValueError(f"Unsupported stage action: {action!r}")
+
+    grouped: dict[Path, list[tuple[str, str]]] = {}
+    for item in files or []:
+        repo_raw = str(item.get("repoPath") or "").strip()
+        rel_raw = str(item.get("path") or "").strip()
+        file_key = str(item.get("fileKey") or "").strip()
+        if not repo_raw or not rel_raw:
+            continue
+        repo_root = _resolve_repo_root(repo_raw)
+        rel_norm, _ = _safe_file_path(repo_root, rel_raw)
+        grouped.setdefault(repo_root, []).append((rel_norm, file_key or f"{repo_root.name}::{rel_norm}"))
+
+    updated_states: dict[str, str] = {}
+    changed_count = 0
+    skipped_partial: list[str] = []
+    errors: list[str] = []
+
+    for repo_root, entries in grouped.items():
+        before_map = _get_porcelain_stage_map(repo_root)
+        paths_to_run: list[str] = []
+        for rel_norm, file_key in entries:
+            cur_state = before_map[rel_norm][1] if rel_norm in before_map else "clean"
+            if cur_state == "partial":
+                if allow_partial and clean_action == "stage":
+                    paths_to_run.append(rel_norm)
+                else:
+                    skipped_partial.append(file_key)
+                continue
+            if clean_action == "stage" and cur_state == "unstaged":
+                paths_to_run.append(rel_norm)
+            elif clean_action == "unstage" and cur_state == "staged":
+                paths_to_run.append(rel_norm)
+
+        if paths_to_run:
+            if clean_action == "stage":
+                rc, _, err = _run_git(repo_root, ["add", "--", *paths_to_run])
+            else:
+                has_head = _run_git(repo_root, ["rev-parse", "--verify", "HEAD"])[0] == 0
+                if has_head:
+                    rc, _, err = _run_git(repo_root, ["reset", "-q", "HEAD", "--", *paths_to_run])
+                else:
+                    rc, _, err = _run_git(repo_root, ["rm", "--cached", "-q", "--", *paths_to_run])
+            if rc != 0:
+                errors.append(err.strip() or f"git {clean_action} failed in {repo_root.name}")
+            else:
+                changed_count += len(paths_to_run)
+
+        after_map = _get_porcelain_stage_map(repo_root)
+        for rel_norm, file_key in entries:
+            updated_states[file_key] = after_map[rel_norm][1] if rel_norm in after_map else "clean"
+
+    verb = "Staged" if clean_action == "stage" else "Unstaged"
+    summary_parts = [f"{verb} {changed_count} file{'s' if changed_count != 1 else ''}"]
+    if skipped_partial:
+        summary_parts.append(f"skipped {len(skipped_partial)} partially staged")
+    if errors:
+        summary_parts.append(f"errors: {'; '.join(errors)}")
+    summary = " · ".join(summary_parts)
+
+    return CallToolResult(
+        content=[TextContent(type="text", text=summary)],
+        structuredContent={
+            "action": clean_action,
+            "changedCount": changed_count,
+            "skippedPartial": skipped_partial,
+            "errors": errors,
+            "stageStates": updated_states,
+        },
+    )
+
+
+@mcp.tool(
+    name="refresh_review",
+    meta={"ui": {"visibility": ["app"]}},
+)
+def refresh_review(review_key: str | None = None) -> CallToolResult:
+    """Recompute live git diff stats for the specific reviewKey currently open in the viewer."""
+    target_key = (review_key or "").strip()
+    if not target_key:
+        recent = _list_recent_reviews()
+        target_key = recent[0]["reviewKey"] if recent else ""
+    if not target_key:
+        return CallToolResult(
+            content=[TextContent(type="text", text="No active review session to refresh.")],
+            structuredContent={"empty": True, "recentReviews": []},
+        )
+    payload = _rebuild_saved_review(target_key)
+    if not payload:
+        return CallToolResult(
+            content=[TextContent(type="text", text=f"Review session {target_key!r} not found.")],
+            structuredContent={"empty": True, "recentReviews": _list_recent_reviews()},
+        )
+    public = _strip_raw_input(payload)
+    return CallToolResult(
+        content=[TextContent(type="text", text=f"Refreshed review '{public['title']}' ({public['totals']['files']} files).")],
+        structuredContent=public,
+    )
+
+
+@mcp.tool(
+    name="open_saved_review",
+    meta={"ui": {"visibility": ["app"]}},
+)
+def open_saved_review(review_key: str) -> CallToolResult:
+    """Load and live-refresh a specific saved review session from the review history."""
+    payload = _rebuild_saved_review(review_key.strip())
+    if not payload:
+        return CallToolResult(
+            content=[TextContent(type="text", text=f"Saved review {review_key!r} not found.")],
+            structuredContent={"empty": True, "error": "Saved review not found.", "recentReviews": _list_recent_reviews()},
+        )
+    public = _strip_raw_input(payload)
+    return CallToolResult(
+        content=[TextContent(type="text", text=f"Opened saved review '{public['title']}'.")],
+        structuredContent=public,
+    )
+
+
+@mcp.tool(
+    name="open_raw_repo_diff",
+    meta={"ui": {"visibility": ["app"]}},
+)
+def open_raw_repo_diff(repo_path: str, base_ref: str = "HEAD") -> CallToolResult:
+    """Open live uncommitted changes for a repository directly without waiting for LLM synthesis."""
+    root = _resolve_repo_root(repo_path)
+    branch = _git_branch_name(root)
+    payload = _build_review_payload(
+        title=f"{root.name} ({branch}) — Uncommitted Diff",
+        summary=f"Live git diff against {base_ref}",
+        repos_in=[{"id": root.name, "name": root.name, "path": str(root), "baseRef": base_ref}],
+        chapters_in=[],
+        include_unlisted=True,
+    )
+    _save_review_record(payload, conversation_id=None)
+    public = _strip_raw_input(payload)
+    return CallToolResult(
+        content=[TextContent(type="text", text=f"Opened raw diff for {root.name} ({public['totals']['files']} files).")],
+        structuredContent=public,
+    )
+
+
+@mcp.tool(
+    name="delete_saved_review",
+    meta={"ui": {"visibility": ["app"]}},
+)
+def delete_saved_review(review_key: str) -> CallToolResult:
+    """Remove a saved review from the local review history."""
+    key = review_key.strip()
+    store = _load_reviews_store()
+    reviews: dict[str, Any] = store.setdefault("reviews", {})
+    by_conv: dict[str, str] = store.setdefault("byConversation", {})
+    reviews.pop(key, None)
+    store["byConversation"] = {c: rk for c, rk in by_conv.items() if rk != key}
+    _save_json(_reviews_store_file(), store)
+    recent = _list_recent_reviews()
+    return CallToolResult(
+        content=[TextContent(type="text", text=f"Removed saved review {key}.")],
+        structuredContent={"deletedKey": key, "recentReviews": recent},
+    )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data-dir", default=None)
+    args, _ = parser.parse_known_args()
+    if args.data_dir:
+        DATA_DIR = Path(args.data_dir).expanduser()
+    mcp.run(show_banner=False)

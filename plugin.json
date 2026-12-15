@@ -1,0 +1,18 @@
+{
+  "name": "code-review-viewer",
+  "displayName": "Code Review Viewer",
+  "version": "1.0.0",
+  "description": "Fast, keyboard-first code review IDE right inside Antigravity's side pane. Synthesizes conversation context into guided chapters and opens live syntax-highlighted diffs with git staging and batch review comments.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "medness-io",
+    "url": "https://github.com/medness-io"
+  },
+  "homepage": "https://github.com/medness-io/code-review-viewer",
+  "repository": "https://github.com/medness-io/code-review-viewer",
+  "suggestedPrompts": [
+    "Prepare an interactive code review for all uncommitted changes",
+    "Review my current branch diff against main in Code Review Viewer",
+    "Walk me through the uncommitted Core Logic changes first"
+  ]
+}
