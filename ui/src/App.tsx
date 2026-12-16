@@ -2953,16 +2953,6 @@ export function App() {
         <header className="stepper-header">
           <div className="stepper-topbar">
             <div className="stepper-left">
-              {!isDualPane && (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => setActiveTarget(null)}
-                  title="Switch to files sidebar (b)"
-                >
-                  <IconChevronLeft size={13} /> Files
-                </button>
-              )}
               {isDualPane && sidebarCollapsed && (
                 <button
                   type="button"
@@ -3005,61 +2995,73 @@ export function App() {
                 </>
               )}
 
-              <span className="toolbar-sep" />
+              {isDualPane && (
+                <>
+                  <span className="toolbar-sep" />
 
-              <div className="row-nowrap" style={{ gap: 1 }}>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={() => stepWalkthrough(-1)}
-                  title="Previous step (k)"
-                  aria-label="Previous step"
-                >
-                  <IconChevronLeft />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={() => stepWalkthrough(1)}
-                  title="Next step (j)"
-                  aria-label="Next step"
-                >
-                  <IconChevronRight />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={jumpToNextUndone}
-                  title="Next undone file (g)"
-                  aria-label="Next undone file"
-                >
-                  <IconSkipForward />
-                </button>
-              </div>
+                  <div className="row-nowrap" style={{ gap: 1 }}>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => stepWalkthrough(-1)}
+                      title="Previous step (k)"
+                      aria-label="Previous step"
+                    >
+                      <IconChevronLeft />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => stepWalkthrough(1)}
+                      title="Next step (j)"
+                      aria-label="Next step"
+                    >
+                      <IconChevronRight />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={jumpToNextUndone}
+                      title="Next undone file (g)"
+                      aria-label="Next undone file"
+                    >
+                      <IconSkipForward />
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="row-nowrap" style={{ flexShrink: 0, gap: 4 }}>
-              {selectedFile && (
+              {isDualPane && selectedFile && (
                 <>
                   <button
                     type="button"
                     className={`btn ${
-                      effectiveDoneKeys.has(selectedFile.fileKey) ? "btn-active" : ""
+                      syncDoneWithStage && selectedStageState === "partial"
+                        ? "btn-partial"
+                        : effectiveDoneKeys.has(selectedFile.fileKey)
+                          ? "btn-active"
+                          : ""
                     }`}
                     disabled={syncDoneWithStage && stagingBusy}
                     onClick={() => void toggleReviewed(selectedFile)}
                     title={
                       syncDoneWithStage
-                        ? effectiveDoneKeys.has(selectedFile.fileKey)
-                          ? "Unmark done & unstage (d)"
-                          : "Mark done & stage (d)"
+                        ? selectedStageState === "partial"
+                          ? "Stage remaining unstaged changes & mark done (d)"
+                          : effectiveDoneKeys.has(selectedFile.fileKey)
+                            ? "Unmark done & unstage (d)"
+                            : "Mark done & stage (d)"
                         : "Mark done (d)"
                     }
                   >
                     {effectiveDoneKeys.has(selectedFile.fileKey) && <IconCheck size={12} />}
-                    Done
+                    {syncDoneWithStage && selectedStageState === "partial"
+                      ? "Stage rest"
+                      : "Done"}
                   </button>
-                  {selectedStageState === "unstaged" && (
+                  {!syncDoneWithStage && selectedStageState === "unstaged" && (
                     <button
                       type="button"
                       className="btn btn-subtle"
@@ -3070,7 +3072,7 @@ export function App() {
                       Stage
                     </button>
                   )}
-                  {selectedStageState === "staged" && (
+                  {!syncDoneWithStage && selectedStageState === "staged" && (
                     <button
                       type="button"
                       className="btn btn-staged"
@@ -3081,7 +3083,7 @@ export function App() {
                       <IconCheck size={12} /> Staged
                     </button>
                   )}
-                  {selectedStageState === "partial" && (
+                  {!syncDoneWithStage && selectedStageState === "partial" && (
                     <button
                       type="button"
                       className="btn btn-partial"
@@ -4287,6 +4289,27 @@ export function App() {
                 </button>
                 {selectedFile && (
                   <>
+                    {syncDoneWithStage && (
+                      <button
+                        type="button"
+                        className={`mobile-sec-btn ${
+                          diffScope === "unstaged" ? "mobile-sec-btn-active" : ""
+                        }`}
+                        onClick={() => {
+                          setActiveHunkIdx(-1);
+                          setDiffScope((prev) => (prev === "unstaged" ? "head" : "unstaged"));
+                        }}
+                        title="Toggle Unstaged delta vs full HEAD diff"
+                      >
+                        <span>
+                          {diffScope === "unstaged"
+                            ? "Unstaged"
+                            : selectedStageState === "partial"
+                              ? "HEAD ●"
+                              : "HEAD"}
+                        </span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="mobile-sec-btn"
