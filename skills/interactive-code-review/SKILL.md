@@ -100,5 +100,29 @@ Call the MCP tool `open_review_guide` on server `code-review-viewer_code_review_
 - Set `baseRef: "HEAD"` for uncommitted changes (default), or e.g. `"main"` when reviewing a feature branch.
 - The server automatically computes live diff stats, appends any omitted uncommitted files under an `"Other Uncommitted Files"` chapter, persists reviewed checkmarks, and lazy-loads full diffs on tap inside the UI.
 
-### 4. Keep the chat reply concise
-After calling `open_review_guide`, do **not** re-dump the file tables or diffs in chat. Reply in 1–3 concise sentences confirming the viewer is open, stating verification status, and highlighting any open questions or decisions.
+### 4. Incremental Updates vs. Starting Fresh (After Review Feedback)
+When this conversation **already has an open Code Review** and you finish addressing user review feedback (or the user asks to *"update the review"*):
+- **Small / targeted changes** (fixing review comments, edge cases, tests, or adding ≤ ~30% new files within the existing chapter structure):
+  - Do **NOT** re-run a full subagent scan or re-send the entire review JSON.
+  - Call `open_review_guide` with `conversation_id` + `patch` containing **only** the files/chapters you just changed:
+    ```json
+    {
+      "conversation_id": "<current Conversation ID>",
+      "summary": "Updated build/test status",
+      "patch": {
+        "updateChapters": [{ "id": "ch1", "beforeAfter": "..." }],
+        "upsertFiles": [
+          { "chapterId": "ch1", "repo": "webapp", "path": "src/example.ts", "note": "Updated note...", "hints": [...] }
+        ],
+        "removeFiles": [],
+        "unmarkReviewed": true
+      }
+    }
+    ```
+  - This live-updates the open side pane, preserves **Done** checkmarks on untouched files, and automatically unmarks the modified files for re-review.
+- **Significant architectural pivot** (e.g., > 40% of files changed/added, chapters no longer match the design, or a new repository was touched):
+  - **Ask the user first** before rebuilding: state briefly that the changes significantly reshaped the review and ask whether to replace the existing review with a fresh guide (using `replace_existing: true`, which deletes the old saved review) or patch the current one.
+- Do **not** auto-update the review after every intermediate coding edit — only after completing review feedback or when the user asks.
+
+### 5. Keep the chat reply concise
+After calling `open_review_guide`, do **not** re-dump the file tables or diffs in chat. Reply in 1–3 concise sentences confirming the viewer is open or updated, stating verification status, and highlighting any open questions or decisions.

@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -926,6 +927,177 @@ def _strip_raw_input(payload: dict[str, Any]) -> dict[str, Any]:
     return public
 
 
+def _apply_review_patch(
+    review_key: str,
+    patch: dict[str, Any],
+    summary_override: str | None = None,
+) -> tuple[dict[str, Any], dict[str, int]]:
+    store = _load_reviews_store()
+    rec = store.get("reviews", {}).get(review_key)
+    if not isinstance(rec, dict):
+        raise ValueError(f"Saved review {review_key!r} not found.")
+    raw_orig = rec.get("rawInput") if isinstance(rec.get("rawInput"), dict) else None
+    if not raw_orig or not raw_orig.get("repos"):
+        raise ValueError(f"Saved review {review_key!r} has no stored repositories.")
+
+    raw = copy.deepcopy(raw_orig)
+    repos_in: list[dict[str, Any]] = list(raw.get("repos") or [])
+    chapters_in: list[dict[str, Any]] = list(raw.get("chapters") or [])
+    default_repo_id = str(repos_in[0].get("id") or repos_in[0].get("name") or "repo") if repos_in else "repo"
+
+    if summary_override is not None:
+        raw["summary"] = summary_override
+    elif isinstance(patch.get("summary"), str):
+        raw["summary"] = patch["summary"]
+
+    chapters_by_id: dict[str, dict[str, Any]] = {}
+    for ch in chapters_in:
+        if isinstance(ch, dict) and ch.get("id"):
+            ch.setdefault("files", [])
+            chapters_by_id[str(ch["id"])] = ch
+
+    updated_chapters = 0
+    for ch_patch in patch.get("updateChapters") or patch.get("update_chapters") or []:
+        if not isinstance(ch_patch, dict) or not ch_patch.get("id"):
+            continue
+        ch_id = str(ch_patch["id"]).strip()
+        existing_ch = chapters_by_id.get(ch_id)
+        if existing_ch is None:
+            new_ch = {
+                "id": ch_id,
+                "title": str(ch_patch.get("title") or ch_id),
+                "goal": str(ch_patch.get("goal") or ""),
+                "why": str(ch_patch.get("why") or ""),
+                "how": str(ch_patch.get("how") or ""),
+                "beforeAfter": str(ch_patch.get("beforeAfter") or ""),
+                "edgeCases": str(ch_patch.get("edgeCases") or ""),
+                "files": [],
+            }
+            chapters_in.append(new_ch)
+            chapters_by_id[ch_id] = new_ch
+        else:
+            for field in ("title", "goal", "why", "how", "beforeAfter", "edgeCases"):
+                if field in ch_patch and ch_patch[field] is not None:
+                    existing_ch[field] = str(ch_patch[field])
+        updated_chapters += 1
+
+    def _norm_ref(entry: dict[str, Any]) -> tuple[str, str]:
+        repo_id = str(entry.get("repo") or entry.get("repoId") or default_repo_id).strip()
+        rel_path = str(entry.get("path") or "").strip().lstrip("/")
+        return repo_id, rel_path
+
+    remove_set: set[tuple[str, str]] = set()
+    for rem in patch.get("removeFiles") or patch.get("remove_files") or []:
+        if isinstance(rem, str):
+            remove_set.add((default_repo_id, rem.strip().lstrip("/")))
+        elif isinstance(rem, dict) and rem.get("path"):
+            remove_set.add(_norm_ref(rem))
+
+    removed_files = 0
+    if remove_set:
+        for ch in chapters_in:
+            before = ch.get("files") or []
+            kept = []
+            for rf in before:
+                rf_dict = {"path": rf} if isinstance(rf, str) else rf
+                if isinstance(rf_dict, dict) and _norm_ref(rf_dict) in remove_set:
+                    removed_files += 1
+                    continue
+                kept.append(rf)
+            ch["files"] = kept
+
+    touched_file_keys: set[str] = set()
+    upserted_files = 0
+    for f_patch in patch.get("upsertFiles") or patch.get("upsert_files") or []:
+        if not isinstance(f_patch, dict) or not f_patch.get("path"):
+            continue
+        repo_id, rel_path = _norm_ref(f_patch)
+        if not rel_path:
+            continue
+        target_ch_id = str(f_patch.get("chapterId") or f_patch.get("chapter_id") or "").strip()
+
+        found_ch: dict[str, Any] | None = None
+        found_idx = -1
+        for ch in chapters_in:
+            files_list = ch.get("files") or []
+            for idx, rf in enumerate(files_list):
+                rf_dict = {"path": rf} if isinstance(rf, str) else rf
+                if isinstance(rf_dict, dict) and _norm_ref(rf_dict) == (repo_id, rel_path):
+                    found_ch = ch
+                    found_idx = idx
+                    break
+            if found_ch is not None:
+                break
+
+        if found_ch is not None and found_idx >= 0:
+            existing_raw = found_ch["files"][found_idx]
+            merged = {"repo": repo_id, "path": rel_path} if isinstance(existing_raw, str) else dict(existing_raw)
+            if "role" in f_patch and f_patch["role"] is not None:
+                merged["role"] = f_patch["role"]
+            if "note" in f_patch and f_patch["note"] is not None:
+                merged["note"] = str(f_patch["note"])
+            if "hints" in f_patch:
+                merged["hints"] = f_patch["hints"]
+            if target_ch_id and target_ch_id in chapters_by_id and target_ch_id != str(found_ch.get("id")):
+                found_ch["files"].pop(found_idx)
+                chapters_by_id[target_ch_id].setdefault("files", []).append(merged)
+            else:
+                found_ch["files"][found_idx] = merged
+        else:
+            dest_ch = chapters_by_id.get(target_ch_id) if target_ch_id else None
+            if dest_ch is None:
+                if chapters_in:
+                    dest_ch = chapters_in[0]
+                else:
+                    dest_ch = {
+                        "id": target_ch_id or "ch1",
+                        "title": "1. Updates",
+                        "files": [],
+                    }
+                    chapters_in.append(dest_ch)
+                    chapters_by_id[dest_ch["id"]] = dest_ch
+            new_entry: dict[str, Any] = {
+                "repo": repo_id,
+                "path": rel_path,
+                "role": f_patch.get("role") or "core",
+                "note": str(f_patch.get("note") or ""),
+            }
+            if "hints" in f_patch and f_patch["hints"]:
+                new_entry["hints"] = f_patch["hints"]
+            dest_ch.setdefault("files", []).append(new_entry)
+
+        touched_file_keys.add(f"{repo_id}::{rel_path}")
+        upserted_files += 1
+
+    unmark_reviewed = patch.get("unmarkReviewed", patch.get("unmark_reviewed", True))
+    unmarked_count = 0
+    if unmark_reviewed and touched_file_keys:
+        state = _load_json(_state_file(), {"reviewed": {}, "comments": {}, "settings": {}})
+        reviewed_map = state.setdefault("reviewed", {})
+        existing_done = list(reviewed_map.get(review_key, []))
+        filtered_done = [k for k in existing_done if k not in touched_file_keys]
+        unmarked_count = len(existing_done) - len(filtered_done)
+        if unmarked_count > 0:
+            reviewed_map[review_key] = filtered_done
+            _save_json(_state_file(), state)
+
+    payload = _build_review_payload(
+        title=raw.get("title"),
+        summary=raw.get("summary"),
+        repos_in=repos_in,
+        chapters_in=chapters_in,
+        include_unlisted=bool(raw.get("includeUnlisted", True)),
+        conversation_id=rec.get("conversationId"),
+    )
+    _save_review_record(payload, conversation_id=rec.get("conversationId"))
+    return payload, {
+        "upsertedFiles": upserted_files,
+        "removedFiles": removed_files,
+        "updatedChapters": updated_chapters,
+        "unmarkedReviewed": unmarked_count,
+    }
+
+
 def _rebuild_saved_review(review_key: str) -> dict[str, Any] | None:
     store = _load_reviews_store()
     rec = store.get("reviews", {}).get(review_key)
@@ -978,15 +1150,53 @@ async def open_review_guide(
     chapters: list[dict[str, Any]] | None = None,
     include_unlisted: bool = True,
     conversation_id: str | None = None,
+    patch: dict[str, Any] | None = None,
+    replace_existing: bool = False,
     ctx: Context | None = None,
 ) -> CallToolResult:
-    """Open the interactive Code Review Viewer with structured chapters and lazy-loaded live git diffs.
+    """Open or incrementally patch the interactive Code Review Viewer.
 
-    When called with no arguments (e.g. from the sidebar or '+' pane menu), restores the review
-    belonging to the active conversation (if matched), or opens the Review Launcher showing
-    detected workspace repos and recent saved reviews without leaking another conversation's diff.
+    - Pass `patch` (with `conversation_id`) to incrementally update only modified files/chapters
+      in the active conversation's review without re-sending the entire guide (preserves Done
+      checkmarks on untouched files and unmarks modified files by default).
+    - Pass `replace_existing=True` when rebuilding a full guide from scratch to delete the
+      previous saved review for this conversation.
+    - When called with no arguments (e.g. from the sidebar or '+' pane menu), restores the review
+      belonging to the active conversation (if matched), or opens the Review Launcher.
     """
     conv_id = _extract_conversation_id(ctx, explicit_id=conversation_id)
+
+    if isinstance(patch, dict):
+        store = _load_reviews_store()
+        target_key = str(patch.get("reviewKey") or patch.get("review_key") or "").strip()
+        if not target_key and conv_id:
+            target_key = str(store.get("byConversation", {}).get(conv_id) or "").strip()
+        if not target_key:
+            return CallToolResult(
+                content=[
+                    TextContent(
+                        type="text",
+                        text="No existing saved review found for this conversation — call open_review_guide with repos and chapters to create one.",
+                    )
+                ],
+                structuredContent={
+                    "empty": True,
+                    "error": "No existing review to patch for this conversation.",
+                    "recentReviews": _list_recent_reviews(),
+                    "detectedRepos": await _detect_workspace_repos(ctx),
+                },
+            )
+        payload, stats = _apply_review_patch(target_key, patch, summary_override=summary)
+        public = _strip_raw_input(payload)
+        text_summary = (
+            f"Patched Code Review '{public['title']}': "
+            f"{stats['upsertedFiles']} file(s) updated, {stats['removedFiles']} removed, "
+            f"{stats['updatedChapters']} chapter(s) updated, {stats['unmarkedReviewed']} unmarked for re-review."
+        )
+        return CallToolResult(
+            content=[TextContent(type="text", text=text_summary)],
+            structuredContent=public,
+        )
 
     if not repos and not chapters:
         store = _load_reviews_store()
@@ -1041,6 +1251,11 @@ async def open_review_guide(
             },
         )
 
+    old_conv_key: str | None = None
+    if replace_existing and conv_id:
+        store = _load_reviews_store()
+        old_conv_key = store.get("byConversation", {}).get(conv_id)
+
     payload = _build_review_payload(
         title=title,
         summary=summary,
@@ -1049,6 +1264,10 @@ async def open_review_guide(
         include_unlisted=include_unlisted,
         conversation_id=conv_id,
     )
+    if old_conv_key and old_conv_key != payload["reviewKey"]:
+        store = _load_reviews_store()
+        store.get("reviews", {}).pop(old_conv_key, None)
+        _save_json(_reviews_store_file(), store)
     _save_review_record(payload, conversation_id=conv_id)
     public = _strip_raw_input(payload)
 

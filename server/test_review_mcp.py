@@ -317,6 +317,82 @@ def test_end_to_end_git_repo_and_security() -> None:
         assert app_entry["hints"][0]["kind"] == "focus" and app_entry["hints"][0]["match"] == "const a"
         assert app_entry["hints"][1]["kind"] == "skip" and "endLine" not in app_entry["hints"][1]
 
+        # Incremental patch_review_guide via open_review_guide(patch=...) updates touched files,
+        # unmarks only modified files, and preserves Done checkmarks on untouched files
+        init_res = asyncio.run(
+            mod.open_review_guide(
+                title="Patchable Review",
+                summary="Initial",
+                repos=[{"id": "demo", "name": "demo", "path": str(repo)}],
+                chapters=[
+                    {
+                        "id": "ch1",
+                        "title": "1. Core",
+                        "goal": "Initial goal",
+                        "files": [
+                            {"repo": "demo", "path": "src/app.ts", "role": "core", "note": "Old note"},
+                            {"repo": "demo", "path": "src/new.ts", "role": "core", "note": "Untouched"},
+                        ],
+                    }
+                ],
+                include_unlisted=False,
+                conversation_id="conv-patch",
+            )
+        )
+        p_key = (init_res.structured_content or {})["reviewKey"]
+        mod.set_file_reviewed(p_key, "demo::src/app.ts", True)
+        mod.set_file_reviewed(p_key, "demo::src/new.ts", True)
+
+        patched_res = asyncio.run(
+            mod.open_review_guide(
+                conversation_id="conv-patch",
+                summary="After review fix",
+                patch={
+                    "updateChapters": [{"id": "ch1", "beforeAfter": "Updated behavior"}],
+                    "upsertFiles": [
+                        {
+                            "chapterId": "ch1",
+                            "repo": "demo",
+                            "path": "src/app.ts",
+                            "note": "Fixed edge case",
+                            "hints": [{"line": 1, "kind": "focus", "text": "Verify fix"}],
+                        },
+                        {
+                            "chapterId": "ch1",
+                            "repo": "demo",
+                            "path": "extra.txt",
+                            "role": "plumbing",
+                            "note": "Added during fix",
+                        },
+                    ],
+                },
+            )
+        )
+        psc = patched_res.structured_content or {}
+        assert psc["reviewKey"] == p_key
+        assert psc["summary"] == "After review fix"
+        assert psc["totals"]["files"] == 3
+        assert psc["chapters"][0]["beforeAfter"] == "Updated behavior"
+        assert "demo::src/new.ts" in psc["reviewedKeys"]
+        assert "demo::src/app.ts" not in psc["reviewedKeys"]
+        patched_app = next(f for f in psc["files"] if f["path"] == "src/app.ts")
+        assert patched_app["note"] == "Fixed edge case" and len(patched_app["hints"]) == 1
+
+        # replace_existing=True removes the previous conversation review when starting fresh
+        fresh_res = asyncio.run(
+            mod.open_review_guide(
+                title="Fresh Rebuilt Review",
+                repos=[{"id": "demo", "name": "demo", "path": str(repo)}],
+                chapters=[{"id": "ch1", "title": "1. Fresh", "files": [{"repo": "demo", "path": "src/app.ts"}]}],
+                include_unlisted=False,
+                conversation_id="conv-patch",
+                replace_existing=True,
+            )
+        )
+        fsc = fresh_res.structured_content or {}
+        assert fsc["reviewKey"] != p_key
+        assert p_key not in [r["reviewKey"] for r in fsc["recentReviews"]]
+
 
 def test_file_uri_to_path() -> None:
     assert mod._file_uri_to_path("file:///Users/alice/my%20repo") == "/Users/alice/my repo"
