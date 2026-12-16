@@ -2913,8 +2913,12 @@ export function App() {
                         type="button"
                         className="icon-btn"
                         onClick={() => void handleOpenInEditor(selectedFile)}
-                        title="Open in Antigravity editor"
-                        aria-label="Open in editor"
+                        title={
+                          canMessage
+                            ? "Open in Antigravity editor (falls back to copying path)"
+                            : "Copy file path (Open in editor requires conversation side pane)"
+                        }
+                        aria-label={canMessage ? "Open in editor" : "Copy file path"}
                       >
                         <IconExternal />
                       </button>
