@@ -1618,11 +1618,8 @@ export function App() {
           lastActiveTargetRef.current = activeTarget;
           setActiveTarget(null);
         } else {
-          const fallback =
-            lastActiveTargetRef.current ?? walkthroughSteps[0]?.target ?? null;
-          if (fallback) {
-            navigateToTarget(fallback);
-          }
+          const fallback = lastActiveTargetRef.current ?? { kind: "intro" };
+          navigateToTarget(fallback);
         }
       } else if (key === "t") {
         e.preventDefault();
@@ -2128,7 +2125,7 @@ export function App() {
             >
               <IconRefresh />
             </button>
-            {isDualPane && (
+            {isDualPane ? (
               <button
                 type="button"
                 className="icon-btn"
@@ -2137,6 +2134,18 @@ export function App() {
                 aria-label="Collapse sidebar"
               >
                 <IconSidebarLeft />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  const target = lastActiveTargetRef.current ?? { kind: "intro" };
+                  navigateToTarget(target);
+                }}
+                title="Switch to review pane (b)"
+              >
+                Review <IconChevronRight size={13} />
               </button>
             )}
           </div>
