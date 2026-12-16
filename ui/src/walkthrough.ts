@@ -76,6 +76,7 @@ export function targetsEqual(
   b: ActiveViewTarget | null
 ): boolean {
   if (!a || !b || a.kind !== b.kind) return false;
+  if (a.kind === "intro") return true;
   return a.kind === "chapter"
     ? b.kind === "chapter" && a.chapterId === b.chapterId
     : b.kind === "file" && a.fileIdx === b.fileIdx;
@@ -169,7 +170,7 @@ export function findNextAdvanceStep(
       if (f && !doneKeysAfter.has(f.fileKey)) {
         return step.target;
       }
-    } else {
+    } else if (step.target.kind === "chapter") {
       const g = groupById.get(step.target.chapterId);
       const hasUndone = g?.orderedFileIndices.some(
         (idx) => files[idx] && !doneKeysAfter.has(files[idx].fileKey)

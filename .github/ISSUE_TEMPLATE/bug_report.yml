@@ -1,0 +1,37 @@
+name: Bug report
+description: Report a bug or unexpected behavior in Code Review Viewer
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Code Review Viewer
+        2. Click '...'
+        3. See error
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - macOS
+        - Windows
+        - Linux
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Antigravity View
+      options:
+        - Conversation side pane (aux_pane)
+        - Left sidebar Apps (global)
+        - Narrow single-pane (<720px)

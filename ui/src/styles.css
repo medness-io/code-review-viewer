@@ -1948,55 +1948,69 @@ mark.find-mark-active {
   box-shadow: 0 0 0 1px rgba(217, 119, 6, 0.9);
 }
 
-/* Quiet Sponsor link in Settings & milestone-gated footer */
-.settings-footer {
-  margin-top: 4px;
-  padding-top: 8px;
+/* Pinned bottom footer bar on Launcher & Review Intro */
+.intro-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.launcher-shell {
+  flex-direction: column;
+}
+
+.app-footer-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 16px;
   border-top: 1px solid var(--border-primary);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  white-space: nowrap;
-}
-
-.settings-footer-label {
-  font-size: 11px;
-  color: var(--text-tertiary);
-}
-
-.settings-footer-link {
-  font-size: 11px;
-  text-align: right;
-  white-space: nowrap;
-}
-
-.sponsor-note {
-  margin-top: 6px;
-  padding: 8px 12px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-primary);
   background: var(--bg-secondary);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
   font-size: 11.5px;
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
 }
 
-.sponsor-dismiss-btn {
-  border: 0;
-  background: transparent;
-  padding: 2px 4px;
-  font-family: var(--font-ui);
-  font-size: 11px;
-  color: var(--text-tertiary);
-  cursor: pointer;
+.app-footer-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
   flex-shrink: 0;
 }
 
-.sponsor-dismiss-btn:hover {
-  color: var(--text-primary);
+.app-footer-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.app-footer-link:hover {
+  color: var(--accent);
   text-decoration: underline;
+}
+
+.app-footer-link-accent {
+  color: var(--accent);
+}
+
+.sidebar-title-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  min-width: 0;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+}
+
+.sidebar-title-btn:hover {
+  color: var(--accent);
 }

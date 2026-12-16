@@ -107,8 +107,8 @@ const IS_MAC =
 const MOD_ADD_LABEL = IS_MAC ? "⌘↵" : "Ctrl+↵";
 const MOD_SEND_LABEL = IS_MAC ? "⌘⇧↵" : "Ctrl+⇧↵";
 const SPONSOR_URL = "https://github.com/sponsors/medness-io";
-const SPONSOR_MILESTONE_FILES = 50;
-const SPONSOR_MILESTONE_REVIEWS = 5;
+const REPO_URL = "https://github.com/medness-io/code-review-viewer";
+const FEEDBACK_URL = "https://github.com/medness-io/code-review-viewer/issues/new/choose";
 
 function cleanChapterTitle(title: string): string {
   return title.replace(/^\d+[.)]\s+/, "").trim() || title;
@@ -175,9 +175,6 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [syncDoneWithStage, setSyncDoneWithStage] = useState<boolean>(false);
   const [autoAdvanceOnDone, setAutoAdvanceOnDone] = useState<boolean>(true);
-  const [sponsorDismissed, setSponsorDismissed] = useState<boolean>(false);
-  const [filesReviewedTotal, setFilesReviewedTotal] = useState<number>(0);
-  const [reviewsOpenedTotal, setReviewsOpenedTotal] = useState<number>(0);
   const [chapterMenuOpen, setChapterMenuOpen] = useState<boolean>(false);
   const [recentReviews, setRecentReviews] = useState<RecentReviewSummary[]>([]);
   const [detectedRepos, setDetectedRepos] = useState<DetectedRepoSummary[]>([]);
@@ -225,13 +222,6 @@ export function App() {
       if (typeof next.settings.autoAdvanceOnDone === "boolean") {
         setAutoAdvanceOnDone(next.settings.autoAdvanceOnDone);
       }
-      if (typeof next.settings.sponsorDismissed === "boolean") {
-        setSponsorDismissed(next.settings.sponsorDismissed);
-      }
-    }
-    if (next?.usageStats) {
-      setFilesReviewedTotal(next.usageStats.filesReviewedTotal ?? 0);
-      setReviewsOpenedTotal(next.usageStats.reviewsOpenedTotal ?? 0);
     }
     const nextStages: Record<string, StageState> = {};
     for (const f of next?.files ?? []) {
@@ -252,6 +242,7 @@ export function App() {
       const nextChapters = next.chapters ?? [];
       const nextFiles = next.files ?? [];
       setActiveTarget((prev) => {
+        if (prev?.kind === "intro") return prev;
         if (prev?.kind === "file" && prev.fileIdx < nextFiles.length) return prev;
         if (
           prev?.kind === "chapter" &&
@@ -260,10 +251,7 @@ export function App() {
           return prev;
         }
         if (typeof window !== "undefined" && window.innerWidth >= 720) {
-          if (nextChapters.length > 0) {
-            return { kind: "chapter", chapterId: nextChapters[0].id };
-          }
-          return { kind: "file", fileIdx: 0 };
+          return { kind: "intro" };
         }
         return null;
       });
@@ -981,61 +969,6 @@ export function App() {
     }
   }, [canMessage, showToast]);
 
-  const handleOpenInEditor = useCallback(
-    async (file: ReviewFileItem) => {
-      const app = appRef.current;
-      if (!app) return;
-      try {
-        const res = await app.request(
-          {
-            method: "com.google.antigravity/toggle-aux-pane",
-            params: { tabType: "fileView", uri: toFileUri(file.absPath) },
-          } as unknown as Parameters<McpApp["request"]>[0],
-          TOGGLE_PANE_SCHEMA
-        );
-        if (res?.isError) {
-          showToast("Editor pane unavailable in this view.");
-        }
-      } catch {
-        showToast("Open-in-editor is only available in desktop side pane.");
-      }
-    },
-    [showToast]
-  );
-
-  const handleAddToReview = useCallback(async () => {
-    if (!commentTarget || !commentDraft.trim()) return;
-    const body = commentDraft.trim();
-    let nextComments: PendingComment[];
-    if (editingCommentId) {
-      nextComments = pendingComments.map((c) =>
-        c.id === editingCommentId ? { ...c, body } : c
-      );
-      showToast(`Updated pending comment on ${commentTarget.path}:${commentTarget.line}.`);
-    } else {
-      const item: PendingComment = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        fileKey: commentTarget.fileKey,
-        path: commentTarget.path,
-        line: commentTarget.line,
-        side: commentTarget.side,
-        body,
-        codeSnippet: commentTarget.codeSnippet,
-        createdAt: new Date().toISOString(),
-      };
-      nextComments = [...pendingComments, item];
-      showToast(
-        `Added to review (${nextComments.length} pending) — Shift+S to submit.`
-      );
-    }
-    setCommentTarget(null);
-    setEditingCommentId(null);
-    setCommentDraft("");
-    setSettingsOpen(false);
-    setShowLauncher(false);
-    await persistPendingComments(nextComments);
-  }, [commentDraft, commentTarget, editingCommentId, pendingComments, persistPendingComments, showToast]);
-
   const copyTextToClipboard = useCallback(async (text: string): Promise<boolean> => {
     try {
       if (navigator.clipboard?.writeText) {
@@ -1078,38 +1011,126 @@ export function App() {
     return false;
   }, []);
 
-  const handleOpenSponsor = useCallback(async () => {
-    const app = appRef.current;
-    if (app) {
-      try {
-        await app.openLink({ url: SPONSOR_URL });
+  const handleOpenInEditor = useCallback(
+    async (file: ReviewFileItem) => {
+      const app = appRef.current;
+      if (!app || !canMessage) {
+        const ok = await copyTextToClipboard(file.absPath);
+        showToast(
+          ok
+            ? "Global view has no editor pane — copied path to clipboard."
+            : "Open-in-editor is only available in conversation side pane."
+        );
         return;
-      } catch {
-        // Fall back to clipboard copy below.
       }
-    }
-    const ok = await copyTextToClipboard(SPONSOR_URL);
-    showToast(ok ? "Copied GitHub Sponsors link to clipboard." : SPONSOR_URL);
-  }, [copyTextToClipboard, showToast]);
+      try {
+        const res = await app.request(
+          {
+            method: "com.google.antigravity/toggle-aux-pane",
+            params: { tabType: "fileView", uri: toFileUri(file.absPath) },
+          } as unknown as Parameters<McpApp["request"]>[0],
+          TOGGLE_PANE_SCHEMA
+        );
+        if (res?.isError) {
+          const ok = await copyTextToClipboard(file.absPath);
+          showToast(
+            ok
+              ? "Editor pane unavailable for this file — copied path to clipboard."
+              : "Editor pane unavailable in this view."
+          );
+        }
+      } catch {
+        const ok = await copyTextToClipboard(file.absPath);
+        showToast(
+          ok
+            ? "Editor pane unavailable — copied path to clipboard."
+            : "Open-in-editor is only available in desktop side pane."
+        );
+      }
+    },
+    [canMessage, copyTextToClipboard, showToast]
+  );
 
-  const handleDismissSponsor = useCallback(async () => {
-    setSponsorDismissed(true);
-    const app = appRef.current;
-    if (!app) return;
-    try {
-      await app.callServerTool({
-        name: "save_settings",
-        arguments: { settings: { sponsorDismissed: true } },
-      });
-    } catch {
-      // Already dismissed locally for this session.
+  const handleAddToReview = useCallback(async () => {
+    if (!commentTarget || !commentDraft.trim()) return;
+    const body = commentDraft.trim();
+    let nextComments: PendingComment[];
+    if (editingCommentId) {
+      nextComments = pendingComments.map((c) =>
+        c.id === editingCommentId ? { ...c, body } : c
+      );
+      showToast(`Updated pending comment on ${commentTarget.path}:${commentTarget.line}.`);
+    } else {
+      const item: PendingComment = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        fileKey: commentTarget.fileKey,
+        path: commentTarget.path,
+        line: commentTarget.line,
+        side: commentTarget.side,
+        body,
+        codeSnippet: commentTarget.codeSnippet,
+        createdAt: new Date().toISOString(),
+      };
+      nextComments = [...pendingComments, item];
+      showToast(
+        `Added to review (${nextComments.length} pending) — Shift+S to submit.`
+      );
     }
-  }, []);
+    setCommentTarget(null);
+    setEditingCommentId(null);
+    setCommentDraft("");
+    setSettingsOpen(false);
+    setShowLauncher(false);
+    await persistPendingComments(nextComments);
+  }, [commentDraft, commentTarget, editingCommentId, pendingComments, persistPendingComments, showToast]);
 
-  const showMilestoneSponsorNote =
-    !sponsorDismissed &&
-    (filesReviewedTotal >= SPONSOR_MILESTONE_FILES ||
-      reviewsOpenedTotal >= SPONSOR_MILESTONE_REVIEWS);
+  const openExternalUrl = useCallback(
+    async (url: string, label: string) => {
+      const app = appRef.current;
+      if (app) {
+        try {
+          await app.openLink({ url });
+          return;
+        } catch {
+          // Fall back to clipboard copy below.
+        }
+      }
+      const ok = await copyTextToClipboard(url);
+      showToast(ok ? `Copied ${label} link to clipboard.` : url);
+    },
+    [copyTextToClipboard, showToast]
+  );
+
+  const renderAppFooter = () => (
+    <footer className="app-footer-bar">
+      <button
+        type="button"
+        className="app-footer-link"
+        onClick={() => void openExternalUrl(REPO_URL, "repository")}
+        title="Open source on GitHub (MIT License)"
+      >
+        Open source (MIT)
+      </button>
+      <div className="app-footer-links">
+        <button
+          type="button"
+          className="app-footer-link"
+          onClick={() => void openExternalUrl(FEEDBACK_URL, "feedback")}
+          title="Report a bug or request a feature on GitHub Issues"
+        >
+          Feedback ↗
+        </button>
+        <button
+          type="button"
+          className="app-footer-link app-footer-link-accent"
+          onClick={() => void openExternalUrl(SPONSOR_URL, "GitHub Sponsors")}
+          title="Support Code Review Viewer on GitHub Sponsors"
+        >
+          GitHub Sponsors ↗
+        </button>
+      </div>
+    </footer>
+  );
 
   const handleSendSingleNow = useCallback(
     async (comment: {
@@ -1654,7 +1675,7 @@ export function App() {
 
   if (showLauncher || !payload || payload.empty || files.length === 0) {
     return (
-      <div className="app-shell">
+      <div className="app-shell launcher-shell">
         {toast && (
           <div className="toast-pill" role="status" aria-live="polite">
             {toast}
@@ -1774,34 +1795,9 @@ export function App() {
                 ))}
               </section>
             )}
-
-            {showMilestoneSponsorNote && (
-              <div className="sponsor-note">
-                <span>
-                  {filesReviewedTotal >= SPONSOR_MILESTONE_FILES
-                    ? `Reviewed ${filesReviewedTotal}+ files with Code Review Viewer?`
-                    : "Finding Code Review Viewer helpful?"}{" "}
-                  <button
-                    type="button"
-                    className="gap-btn"
-                    onClick={() => void handleOpenSponsor()}
-                    title="Open GitHub Sponsors page in browser"
-                  >
-                    Support on GitHub Sponsors
-                  </button>
-                </span>
-                <button
-                  type="button"
-                  className="sponsor-dismiss-btn"
-                  onClick={() => void handleDismissSponsor()}
-                  title="Dismiss this note permanently"
-                >
-                  Dismiss
-                </button>
-              </div>
-            )}
           </div>
         </div>
+        {renderAppFooter()}
       </div>
     );
   }
@@ -2082,7 +2078,14 @@ export function App() {
       >
         <div className="sidebar-topbar">
           <div className="row-nowrap" style={{ minWidth: 0, flex: 1, gap: 6 }}>
-            <h1 className="title-main truncate">{payload.title || "Code Review"}</h1>
+            <button
+              type="button"
+              className="sidebar-title-btn truncate"
+              onClick={() => navigateToTarget({ kind: "intro" })}
+              title="Open Review Intro (all chapters & goals)"
+            >
+              <h1 className="title-main truncate">{payload.title || "Code Review"}</h1>
+            </button>
             <span className="badge">
               {effectiveDoneKeys.size}/{files.length}
             </span>
@@ -2285,17 +2288,6 @@ export function App() {
               <div className={`switch-track ${autoAdvanceOnDone ? "switch-track-on" : ""}`}>
                 <div className="switch-thumb" />
               </div>
-            </div>
-            <div className="settings-footer">
-              <span className="settings-footer-label">Open source</span>
-              <button
-                type="button"
-                className="gap-btn settings-footer-link"
-                onClick={() => void handleOpenSponsor()}
-                title="Support Code Review Viewer on GitHub Sponsors"
-              >
-                GitHub Sponsors ↗
-              </button>
             </div>
           </div>
         )}
@@ -2695,24 +2687,24 @@ export function App() {
           {/* CHAPTER JUMP POPOVER */}
           {chapterMenuOpen && (
             <div className="chapter-popover" role="menu">
-              {isDualPane && (
-                <button
-                  type="button"
-                  className={`chapter-popover-item ${
-                    activeTarget === null ? "chapter-popover-item-active" : ""
-                  }`}
-                  onClick={() => {
-                    setActiveTarget(null);
-                    setChapterMenuOpen(false);
-                  }}
-                  title="Show all chapters and goals overview"
-                >
-                  <span className="truncate">
-                    <strong>All chapters</strong> — Review intro &amp; goals
-                  </span>
-                  <span className="badge">{chapterGroups.length}</span>
-                </button>
-              )}
+              <button
+                type="button"
+                className={`chapter-popover-item ${
+                  activeTarget === null || activeTarget.kind === "intro"
+                    ? "chapter-popover-item-active"
+                    : ""
+                }`}
+                onClick={() => {
+                  navigateToTarget({ kind: "intro" });
+                  setChapterMenuOpen(false);
+                }}
+                title="Show all chapters and goals overview"
+              >
+                <span className="truncate">
+                  <strong>All chapters</strong> — Review intro &amp; goals
+                </span>
+                <span className="badge">{chapterGroups.length}</span>
+              </button>
               {chapterGroups.map((g) => {
                 const isCur = g.chapter.id === currentChapterGroup?.chapter.id;
                 const doneInCh = g.orderedFileIndices.filter(
@@ -3145,10 +3137,7 @@ export function App() {
                 navigateToTarget(walkthroughSteps[0].target);
               }
             }}
-            showSponsorNote={showMilestoneSponsorNote}
-            filesReviewedTotal={filesReviewedTotal}
-            onOpenSponsor={() => void handleOpenSponsor()}
-            onDismissSponsor={() => void handleDismissSponsor()}
+            footer={renderAppFooter()}
             scrollRef={diffScrollRef}
           />
         ) : (

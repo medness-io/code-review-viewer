@@ -81,6 +81,7 @@ export interface PendingComment {
 }
 
 export type ActiveViewTarget =
+  | { kind: "intro" }
   | { kind: "chapter"; chapterId: string }
   | { kind: "file"; fileIdx: number };
 
