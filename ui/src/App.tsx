@@ -32,7 +32,13 @@ import {
 } from "./components/Icons";
 import { SubmitReviewModal } from "./components/SubmitReviewModal";
 import { formatBatchReviewMessage, formatSingleComment } from "./comments";
-import { buildSplitPairs, buildVisibleSegments } from "./diff";
+import {
+  buildSplitPairs,
+  buildVisibleSegments,
+  GAP_UNFOLD_STEP,
+  type DiffSegment,
+  type GapExpansion,
+} from "./diff";
 import { applyFindMarksToHtml, findDiffMatches } from "./find";
 import { resolveFileHints, type ResolvedHint } from "./hints";
 import { classifyFileHunks } from "./hunks";
@@ -100,6 +106,8 @@ const SHORTCUT_ITEMS: Array<{ keys: string[]; label: string }> = [
   { keys: ["Shift", "S"], label: "Open Submit Review batch comments" },
   { keys: ["u"], label: "Toggle Unstaged (vs staged) / vs HEAD diff" },
   { keys: ["w"], label: "Toggle Whole file view" },
+  { keys: ["Shift", "↑ / ↓"], label: "Unfold 10 lines above / below focused change" },
+  { keys: ["Cmd/Ctrl+Shift", "↑ / ↓"], label: "Unfold entire section above / below focused change" },
   { keys: ["z"], label: "Collapse / expand top controls toolbar" },
   { keys: ["r"], label: "Collapse / expand Review notes bar" },
   { keys: ["b"], label: "Collapse / expand sidebar (or switch pane in narrow view)" },
@@ -170,7 +178,7 @@ export function App() {
   const [diffCache, setDiffCache] = useState<Record<string, FileDiffResponse>>({});
   const [loadingDiffKey, setLoadingDiffKey] = useState<string | null>(null);
   const [diffError, setDiffError] = useState<string | null>(null);
-  const [expandedGapKeys, setExpandedGapKeys] = useState<Set<string>>(new Set());
+  const [gapExpansions, setGapExpansions] = useState<Map<string, GapExpansion>>(new Map());
   const [collapsedChapters, setCollapsedChapters] = useState<Set<string>>(new Set());
   const [viewMode, setViewMode] = useState<SidebarViewMode>("tree");
   const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());
@@ -239,7 +247,7 @@ export function App() {
     }
     setStageStates(nextStages);
     setDiffCache({});
-    setExpandedGapKeys(new Set());
+    setGapExpansions(new Map());
     setCommentTarget(null);
     setEditingCommentId(null);
     setCommentDraft("");
@@ -1298,9 +1306,27 @@ export function App() {
       activeDiff.gitKind,
       activeDiff.rows,
       showWholeFile,
-      expandedGapKeys
+      gapExpansions
     );
-  }, [selectedFile, activeDiff, activeCacheKey, showWholeFile, expandedGapKeys]);
+  }, [selectedFile, activeDiff, activeCacheKey, showWholeFile, gapExpansions]);
+
+  const expandGap = useCallback(
+    (gapKey: string, mode: "top" | "bottom" | "all", step = GAP_UNFOLD_STEP) => {
+      setGapExpansions((prev) => {
+        const next = new Map(prev);
+        const cur = next.get(gapKey) ?? { top: 0, bottom: 0 };
+        if (mode === "all") {
+          next.set(gapKey, { ...cur, all: true });
+        } else if (mode === "top") {
+          next.set(gapKey, { ...cur, top: cur.top + step });
+        } else {
+          next.set(gapKey, { ...cur, bottom: cur.bottom + step });
+        }
+        return next;
+      });
+    },
+    []
+  );
 
   useEffect(() => {
     if (activeTarget !== null) {
@@ -1376,7 +1402,7 @@ export function App() {
         (seg) => seg.kind === "gap" && targetRowIdx >= seg.start && targetRowIdx < seg.end
       );
       if (containingGap && containingGap.kind === "gap") {
-        setExpandedGapKeys((prev) => new Set(prev).add(containingGap.gapKey));
+        expandGap(containingGap.gapKey, "all");
       }
 
       requestAnimationFrame(() => {
@@ -1428,7 +1454,7 @@ export function App() {
         (seg) => seg.kind === "gap" && hint.rowIdx >= seg.start && hint.rowIdx < seg.end
       );
       if (containingGap && containingGap.kind === "gap") {
-        setExpandedGapKeys((prev) => new Set(prev).add(containingGap.gapKey));
+        expandGap(containingGap.gapKey, "all");
       }
 
       requestAnimationFrame(() => {
@@ -1517,6 +1543,36 @@ export function App() {
       scrollToHunkIdx(nextIdx);
     },
     [activeHunkIdx, hunkCount, relevantHunkIndices, scrollToHunkIdx, showToast]
+  );
+
+  const expandAroundFocusedHunk = useCallback(
+    (direction: "above" | "below", expandAll: boolean) => {
+      if (!selectedFile || !activeDiff || showWholeFile) return;
+      const targetHunk =
+        activeHunkIdx >= 0 && activeHunkIdx < hunks.length ? hunks[activeHunkIdx] : hunks[0];
+      if (!targetHunk) return;
+
+      const gaps = activeSegments.filter(
+        (seg): seg is Extract<DiffSegment, { kind: "gap" }> => seg.kind === "gap"
+      );
+      if (gaps.length === 0) return;
+
+      if (direction === "above") {
+        let candidate: Extract<DiffSegment, { kind: "gap" }> | null = null;
+        for (const g of gaps) {
+          if (g.end <= targetHunk.startRow) candidate = g;
+        }
+        if (candidate) {
+          expandGap(candidate.gapKey, expandAll ? "all" : "bottom");
+        }
+      } else {
+        const candidate = gaps.find((g) => g.start >= targetHunk.endRow);
+        if (candidate) {
+          expandGap(candidate.gapKey, expandAll ? "all" : "top");
+        }
+      }
+    },
+    [activeDiff, activeHunkIdx, activeSegments, expandGap, hunks, selectedFile, showWholeFile]
   );
 
   const openCommentOnLine = useCallback(
@@ -1619,6 +1675,25 @@ export function App() {
           findInputRef.current?.focus();
           findInputRef.current?.select();
         });
+        return;
+      }
+
+      if (
+        !isEditing &&
+        e.shiftKey &&
+        !e.altKey &&
+        (e.key === "ArrowUp" || e.key === "ArrowDown") &&
+        selectedFile &&
+        activeDiff &&
+        !showWholeFile &&
+        !shortcutsOpen &&
+        !submitModalOpen
+      ) {
+        e.preventDefault();
+        expandAroundFocusedHunk(
+          e.key === "ArrowUp" ? "above" : "below",
+          e.metaKey || e.ctrlKey
+        );
         return;
       }
 
@@ -1785,6 +1860,7 @@ export function App() {
     activeTarget,
     chapterMenuOpen,
     commentTarget,
+    expandAroundFocusedHunk,
     files.length,
     findOpen,
     handleToggleStageSelected,
@@ -1803,6 +1879,7 @@ export function App() {
     shortcutsOpen,
     showLauncher,
     showToast,
+    showWholeFile,
     sidebarCollapsed,
     stepChapter,
     stepWalkthrough,
@@ -2074,6 +2151,50 @@ export function App() {
         </div>
       );
     });
+
+  const renderGapRow = (
+    seg: Extract<DiffSegment, { kind: "gap" }>,
+    colSpan: number
+  ): React.ReactNode => {
+    const count = seg.end - seg.start;
+    const showStepButtons = count > GAP_UNFOLD_STEP;
+    return (
+      <tr key={seg.gapKey} className="gap-row">
+        <td colSpan={colSpan}>
+          <div className="gap-controls">
+            {showStepButtons && !seg.atFileStart && (
+              <button
+                type="button"
+                className="gap-btn"
+                onClick={() => expandGap(seg.gapKey, "top")}
+                title={`Unfold ${GAP_UNFOLD_STEP} lines below previous change (Shift+↓)`}
+              >
+                ↓ {GAP_UNFOLD_STEP}
+              </button>
+            )}
+            <button
+              type="button"
+              className="gap-btn"
+              onClick={() => expandGap(seg.gapKey, "all")}
+              title={`Show all ${count} hidden lines (Cmd/Ctrl+Shift+↑/↓)`}
+            >
+              ↕ Show {count} unchanged line{count === 1 ? "" : "s"}
+            </button>
+            {showStepButtons && !seg.atFileEnd && (
+              <button
+                type="button"
+                className="gap-btn"
+                onClick={() => expandGap(seg.gapKey, "bottom")}
+                title={`Unfold ${GAP_UNFOLD_STEP} lines above next change (Shift+↑)`}
+              >
+                ↑ {GAP_UNFOLD_STEP}
+              </button>
+            )}
+          </div>
+        </td>
+      </tr>
+    );
+  };
 
   const renderInlineHintRows = (
     hints: ResolvedHint[],
@@ -3506,22 +3627,7 @@ export function App() {
                     <tbody>
                       {activeSegments.map((seg, sIdx) => {
                         if (seg.kind === "gap") {
-                          const count = seg.end - seg.start;
-                          return (
-                            <tr key={seg.gapKey} className="gap-row">
-                              <td colSpan={4}>
-                                <button
-                                  type="button"
-                                  className="gap-btn"
-                                  onClick={() =>
-                                    setExpandedGapKeys((prev) => new Set(prev).add(seg.gapKey))
-                                  }
-                                >
-                                  ↕ Show {count} unchanged line{count === 1 ? "" : "s"}
-                                </button>
-                              </td>
-                            </tr>
-                          );
+                          return renderGapRow(seg, 4);
                         }
 
                         const pairs = buildSplitPairs(activeDiff.rows, seg.start, seg.end);
@@ -3687,22 +3793,7 @@ export function App() {
                     <tbody>
                       {activeSegments.map((seg, sIdx) => {
                         if (seg.kind === "gap") {
-                          const count = seg.end - seg.start;
-                          return (
-                            <tr key={seg.gapKey} className="gap-row">
-                              <td colSpan={3}>
-                                <button
-                                  type="button"
-                                  className="gap-btn"
-                                  onClick={() =>
-                                    setExpandedGapKeys((prev) => new Set(prev).add(seg.gapKey))
-                                  }
-                                >
-                                  ↕ Show {count} unchanged line{count === 1 ? "" : "s"}
-                                </button>
-                              </td>
-                            </tr>
-                          );
+                          return renderGapRow(seg, 3);
                         }
 
                         const wrapCls = wrapLines ? "code-wrap" : "code-nowrap";

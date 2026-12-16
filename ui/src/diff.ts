@@ -1,8 +1,21 @@
 import type { DiffRow, GitKind } from "./types";
 
+export interface GapExpansion {
+  top: number;
+  bottom: number;
+  all?: boolean;
+}
+
 export type DiffSegment =
   | { kind: "rows"; start: number; end: number }
-  | { kind: "gap"; start: number; end: number; gapKey: string };
+  | {
+      kind: "gap";
+      start: number;
+      end: number;
+      gapKey: string;
+      atFileStart: boolean;
+      atFileEnd: boolean;
+    };
 
 export interface SplitPair {
   left: DiffRow | null;
@@ -10,13 +23,14 @@ export interface SplitPair {
 }
 
 const CONTEXT_LINES = 3;
+export const GAP_UNFOLD_STEP = 10;
 
 export function buildVisibleSegments(
   fileKey: string,
   gitKind: GitKind,
   rows: readonly DiffRow[],
   showWholeFile: boolean,
-  expandedGapKeys: ReadonlySet<string>
+  gapExpansions: ReadonlyMap<string, GapExpansion>
 ): DiffSegment[] {
   if (showWholeFile || gitKind === "NEW" || gitKind === "CLEAN") {
     return [{ kind: "rows", start: 0, end: rows.length }];
@@ -34,20 +48,52 @@ export function buildVisibleSegments(
   }
 
   const segments: DiffSegment[] = [];
+  const pushRows = (start: number, end: number) => {
+    if (start >= end) return;
+    const prev = segments[segments.length - 1];
+    if (prev && prev.kind === "rows" && prev.end === start) {
+      prev.end = end;
+    } else {
+      segments.push({ kind: "rows", start, end });
+    }
+  };
+
   let i = 0;
   while (i < rows.length) {
     if (keep[i]) {
       const start = i;
       while (i < rows.length && keep[i]) i++;
-      segments.push({ kind: "rows", start, end: i });
+      pushRows(start, i);
     } else {
       const start = i;
       while (i < rows.length && !keep[i]) i++;
-      const gapKey = `${fileKey}:${start}:${i}`;
-      if (expandedGapKeys.has(gapKey) || i - start <= 2) {
-        segments.push({ kind: "rows", start, end: i });
+      const end = i;
+      const gapKey = `${fileKey}:${start}:${end}`;
+      const exp = gapExpansions.get(gapKey);
+
+      if (exp?.all || end - start <= 2) {
+        pushRows(start, end);
+        continue;
+      }
+
+      const topN = Math.min(exp?.top ?? 0, end - start);
+      const bottomN = Math.min(exp?.bottom ?? 0, end - start - topN);
+      const remStart = start + topN;
+      const remEnd = end - bottomN;
+
+      if (remEnd - remStart <= 2) {
+        pushRows(start, end);
       } else {
-        segments.push({ kind: "gap", start, end: i, gapKey });
+        if (topN > 0) pushRows(start, remStart);
+        segments.push({
+          kind: "gap",
+          start: remStart,
+          end: remEnd,
+          gapKey,
+          atFileStart: start === 0,
+          atFileEnd: end === rows.length,
+        });
+        if (bottomN > 0) pushRows(remEnd, end);
       }
     }
   }

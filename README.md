@@ -99,6 +99,8 @@ You can also open **Code Review Viewer** directly from Antigravity's side pane *
 | `Shift+S` | Open Submit Review batch comments modal |
 | `u` | Toggle Unstaged (vs staged) / vs HEAD diff |
 | `w` | Toggle Whole file view |
+| `Shift+↑` / `Shift+↓` | Unfold 10 lines above / below focused change |
+| `Cmd/Ctrl+Shift+↑` / `↓` | Unfold entire section above / below focused change |
 | `z` | Collapse / expand top controls toolbar |
 | `r` | Collapse / expand Review notes bar |
 | `b` | Collapse / expand left sidebar |

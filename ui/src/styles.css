@@ -1205,6 +1205,13 @@ mark.word-del {
   padding: 4px 12px;
 }
 
+.gap-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 .gap-btn {
   border: 0;
   background: transparent;
