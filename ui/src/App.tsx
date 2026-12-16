@@ -3926,107 +3926,179 @@ export function App() {
         )}
 
         {!isDualPane &&
-          selectedFile &&
+          activeTarget !== null &&
           !commentTarget &&
           !submitModalOpen &&
           !shortcutsOpen && (
             <nav className="mobile-dock" aria-label="Quick mobile review actions">
-              <div className="row-nowrap" style={{ gap: 2 }}>
-                {hunkCount > 0 && (
-                  <div className="hunk-nav-group">
+              {selectedFile ? (
+                <>
+                  <div className="row-nowrap" style={{ gap: 2 }}>
+                    {hunkCount > 0 && (
+                      <div className="hunk-nav-group">
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          onClick={() =>
+                            mechanicalCount > 0 && relevantHunkIndices.length > 0
+                              ? jumpToRelevantHunk(-1)
+                              : jumpToHunk(-1)
+                          }
+                          title={
+                            mechanicalCount > 0 && relevantHunkIndices.length > 0
+                              ? "Previous relevant change"
+                              : "Previous change"
+                          }
+                          aria-label="Previous change"
+                        >
+                          <IconChevronUp />
+                        </button>
+                        <span className="hunk-counter">
+                          {mechanicalCount > 0 && relevantHunkIndices.length > 0
+                            ? `${relevantHunkIndices.length} rel`
+                            : `${hunkCount}Δ`}
+                        </span>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          onClick={() =>
+                            mechanicalCount > 0 && relevantHunkIndices.length > 0
+                              ? jumpToRelevantHunk(1)
+                              : jumpToHunk(1)
+                          }
+                          title={
+                            mechanicalCount > 0 && relevantHunkIndices.length > 0
+                              ? "Next relevant change"
+                              : "Next change"
+                          }
+                          aria-label="Next change"
+                        >
+                          <IconChevronDown />
+                        </button>
+                      </div>
+                    )}
+
+                    {resolvedHints.length > 0 && (
+                      <>
+                        {hunkCount > 0 && <span className="toolbar-sep" />}
+                        <button
+                          type="button"
+                          className="icon-btn icon-btn-hint"
+                          onClick={() => jumpToHint(1)}
+                          title="Jump to next review hint (h)"
+                          aria-label="Next review hint"
+                        >
+                          <IconHint size={13} />
+                        </button>
+                        <span className="hint-counter">
+                          {activeHintIdx >= 0
+                            ? `${activeHintIdx + 1}/${resolvedHints.length}`
+                            : resolvedHints.length}
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="row-nowrap" style={{ gap: 4 }}>
                     <button
                       type="button"
-                      className="icon-btn"
-                      onClick={() =>
-                        mechanicalCount > 0 && relevantHunkIndices.length > 0
-                          ? jumpToRelevantHunk(-1)
-                          : jumpToHunk(-1)
-                      }
+                      className={`btn ${
+                        effectiveDoneKeys.has(selectedFile.fileKey) ? "btn-active" : ""
+                      }`}
+                      disabled={syncDoneWithStage && stagingBusy}
+                      onClick={() => void toggleReviewed(selectedFile)}
                       title={
-                        mechanicalCount > 0 && relevantHunkIndices.length > 0
-                          ? "Previous relevant change"
-                          : "Previous change"
+                        syncDoneWithStage
+                          ? "Mark done & stage file"
+                          : "Mark file reviewed"
                       }
-                      aria-label="Previous change"
                     >
-                      <IconChevronUp />
+                      {effectiveDoneKeys.has(selectedFile.fileKey) && <IconCheck size={12} />}
+                      {effectiveDoneKeys.has(selectedFile.fileKey)
+                        ? "Done"
+                        : syncDoneWithStage && selectedStageState === "unstaged"
+                          ? "Stage"
+                          : "Done"}
                     </button>
-                    <span className="hunk-counter">
-                      {mechanicalCount > 0 && relevantHunkIndices.length > 0
-                        ? `${relevantHunkIndices.length} rel`
-                        : `${hunkCount}Δ`}
-                    </span>
                     <button
                       type="button"
-                      className="icon-btn"
-                      onClick={() =>
-                        mechanicalCount > 0 && relevantHunkIndices.length > 0
-                          ? jumpToRelevantHunk(1)
-                          : jumpToHunk(1)
-                      }
-                      title={
-                        mechanicalCount > 0 && relevantHunkIndices.length > 0
-                          ? "Next relevant change"
-                          : "Next change"
-                      }
-                      aria-label="Next change"
+                      className="btn btn-subtle"
+                      onClick={() => stepWalkthrough(1)}
+                      title="Next file or chapter"
                     >
-                      <IconChevronDown />
+                      Next <IconChevronRight size={13} />
                     </button>
                   </div>
-                )}
-
-                {resolvedHints.length > 0 && (
-                  <>
-                    {hunkCount > 0 && <span className="toolbar-sep" />}
-                    <button
-                      type="button"
-                      className="icon-btn icon-btn-hint"
-                      onClick={() => jumpToHint(1)}
-                      title="Jump to next review hint (h)"
-                      aria-label="Next review hint"
-                    >
-                      <IconHint size={13} />
-                    </button>
-                    <span className="hint-counter">
-                      {activeHintIdx >= 0
-                        ? `${activeHintIdx + 1}/${resolvedHints.length}`
-                        : resolvedHints.length}
-                    </span>
-                  </>
-                )}
-              </div>
-
-              <div className="row-nowrap" style={{ gap: 4 }}>
-                <button
-                  type="button"
-                  className={`btn ${
-                    effectiveDoneKeys.has(selectedFile.fileKey) ? "btn-active" : ""
-                  }`}
-                  disabled={syncDoneWithStage && stagingBusy}
-                  onClick={() => void toggleReviewed(selectedFile)}
-                  title={
-                    syncDoneWithStage
-                      ? "Mark done & stage file"
-                      : "Mark file reviewed"
-                  }
-                >
-                  {effectiveDoneKeys.has(selectedFile.fileKey) && <IconCheck size={12} />}
-                  {effectiveDoneKeys.has(selectedFile.fileKey)
-                    ? "Done"
-                    : syncDoneWithStage && selectedStageState === "unstaged"
-                      ? "Stage"
-                      : "Done"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-subtle"
-                  onClick={() => stepWalkthrough(1)}
-                  title="Next file or chapter"
-                >
-                  Next <IconChevronRight size={13} />
-                </button>
-              </div>
+                </>
+              ) : activeTarget.kind === "chapter" && currentChapterGroup ? (
+                <>
+                  <div className="hunk-nav-group">
+                    {chapterGroups.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          onClick={() => stepChapter(-1)}
+                          title="Previous chapter ([)"
+                          aria-label="Previous chapter"
+                        >
+                          <IconChevronLeft />
+                        </button>
+                        <span className="hunk-counter">
+                          Ch {currentChapterGroup.chapterIndex + 1}/{chapterGroups.length}
+                        </span>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          onClick={() => stepChapter(1)}
+                          title="Next chapter (])"
+                          aria-label="Next chapter"
+                        >
+                          <IconChevronRight />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-subtle"
+                    onClick={() => stepWalkthrough(1)}
+                    title="Start reviewing files in this chapter"
+                  >
+                    Start chapter <IconChevronRight size={13} />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="hunk-counter">
+                    {chapterGroups.length} chapter{chapterGroups.length === 1 ? "" : "s"} ·{" "}
+                    {effectiveDoneKeys.size}/{files.length} done
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-subtle"
+                    onClick={() => {
+                      const firstUndone = findNextUndoneStep(
+                        walkthroughSteps,
+                        files,
+                        effectiveDoneKeys,
+                        null
+                      );
+                      if (firstUndone) {
+                        navigateToTarget(firstUndone);
+                      } else if (walkthroughSteps[0]) {
+                        navigateToTarget(walkthroughSteps[0].target);
+                      }
+                    }}
+                    title="Start or continue review walkthrough"
+                  >
+                    {effectiveDoneKeys.size > 0 && effectiveDoneKeys.size < files.length
+                      ? "Continue"
+                      : "Start review"}{" "}
+                    <IconChevronRight size={13} />
+                  </button>
+                </>
+              )}
             </nav>
           )}
       </main>

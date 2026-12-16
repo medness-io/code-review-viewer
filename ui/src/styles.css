@@ -2188,6 +2188,17 @@ mark.find-mark-active {
   justify-content: space-between;
   gap: 8px;
   padding: 0 10px;
-  border-top: 1px solid var(--border-primary);
   background: var(--bg-primary);
+}
+
+@media (max-width: 719px) {
+  .diff-pane .diff-scroll {
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent 100%);
+  }
+
+  .diff-pane .overview-wrap,
+  .diff-pane .diff-table-wrap {
+    padding-bottom: 44px;
+  }
 }
