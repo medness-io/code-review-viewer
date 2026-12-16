@@ -677,7 +677,7 @@ def _build_review_payload(
         status_by_repo[repo_id] = _get_repo_status_map(root, base_ref)
 
     default_repo = resolved_repos[0] if resolved_repos else None
-    seen_file_keys: set[str] = set()
+    file_index_by_key: dict[str, int] = {}
     files_flat: list[dict[str, Any]] = []
     chapters_out: list[dict[str, Any]] = []
 
@@ -688,11 +688,25 @@ def _build_review_payload(
         rel_path: str,
         role: str | None,
         note: str,
-    ) -> int:
+    ) -> int | None:
         repo_root = Path(repo_entry["path"])
         rel_norm, target = _safe_file_path(repo_root, rel_path)
         file_key = f"{repo_entry['id']}::{rel_norm}"
-        seen_file_keys.add(file_key)
+        clean_note = note.strip()
+        norm_role = _normalize_role(role, rel_norm)
+
+        if file_key in file_index_by_key:
+            existing = files_flat[file_index_by_key[file_key]]
+            if norm_role == "core" and existing["role"] != "core":
+                existing["role"] = "core"
+            if clean_note and clean_note not in existing["note"]:
+                prefix = f"[{chapter_title}] " if chapter_id != existing["chapterId"] else ""
+                existing["note"] = (
+                    f"{existing['note']}\n{prefix}{clean_note}"
+                    if existing["note"]
+                    else f"{prefix}{clean_note}"
+                )
+            return None
 
         st = status_by_repo.get(repo_entry["id"], {}).get(rel_norm)
         git_kind = st["gitKind"] if st else ("CLEAN" if target.is_file() else "DEL")
@@ -702,6 +716,7 @@ def _build_review_payload(
         is_binary = st["isBinary"] if st else False
 
         idx = len(files_flat)
+        file_index_by_key[file_key] = idx
         display_name = rel_norm[4:] if rel_norm.startswith("src/") else rel_norm
         files_flat.append(
             {
@@ -717,13 +732,13 @@ def _build_review_payload(
                 "displayName": display_name,
                 "basename": Path(rel_norm).name,
                 "absPath": str(target),
-                "role": _normalize_role(role, rel_norm),
+                "role": norm_role,
                 "gitKind": git_kind,
                 "stageState": stage_state,
                 "added": added,
                 "deleted": deleted,
                 "isBinary": is_binary,
-                "note": note.strip(),
+                "note": clean_note,
             }
         )
         return idx
@@ -751,7 +766,8 @@ def _build_review_payload(
                 role=rf.get("role"),
                 note=str(rf.get("note") or ""),
             )
-            ch_file_indices.append(f_idx)
+            if f_idx is not None:
+                ch_file_indices.append(f_idx)
 
         if not ch_file_indices:
             continue
@@ -784,7 +800,7 @@ def _build_review_payload(
         )
         for repo_entry in resolved_repos:
             for rel_path in sorted(status_by_repo.get(repo_entry["id"], {}).keys()):
-                if f"{repo_entry['id']}::{rel_path}" in seen_file_keys:
+                if f"{repo_entry['id']}::{rel_path}" in file_index_by_key:
                     continue
                 f_idx = add_file(
                     chapter_id=ch_id,
@@ -794,7 +810,8 @@ def _build_review_payload(
                     role=None,
                     note="Uncommitted file detected in git status.",
                 )
-                unlisted_indices.append(f_idx)
+                if f_idx is not None:
+                    unlisted_indices.append(f_idx)
         if unlisted_indices:
             chapters_out.append(
                 {

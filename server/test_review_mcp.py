@@ -268,6 +268,35 @@ def test_end_to_end_git_repo_and_security() -> None:
         raw_res2 = mod.open_raw_repo_diff(str(repo))
         assert (raw_res2.structured_content or {})["settings"]["syncDoneWithStage"] is True
 
+        # Duplicate files across chapters must be deduplicated, merge notes, and upgrade role to core
+        dup_payload = mod._build_review_payload(
+            title="Dedup Test",
+            summary="",
+            repos_in=[{"id": "demo", "name": "demo", "path": str(repo)}],
+            chapters_in=[
+                {
+                    "id": "ch1",
+                    "title": "1. Wiring",
+                    "files": [
+                        {"repo": "demo", "path": "src/app.ts", "role": "plumbing", "note": "First note"},
+                    ],
+                },
+                {
+                    "id": "ch2",
+                    "title": "2. Core Logic",
+                    "files": [
+                        {"repo": "demo", "path": "src/app.ts", "role": "core", "note": "Second note"},
+                        {"repo": "demo", "path": "src/new.ts", "role": "core", "note": "Helper"},
+                    ],
+                },
+            ],
+            include_unlisted=False,
+        )
+        assert dup_payload["totals"]["files"] == 2
+        app_entry = next(f for f in dup_payload["files"] if f["path"] == "src/app.ts")
+        assert app_entry["role"] == "core"
+        assert "First note" in app_entry["note"] and "[2. Core Logic] Second note" in app_entry["note"]
+
 
 def test_file_uri_to_path() -> None:
     assert mod._file_uri_to_path("file:///Users/alice/my%20repo") == "/Users/alice/my repo"

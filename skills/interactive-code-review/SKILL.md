@@ -32,7 +32,7 @@ Use this skill to open a rich, mobile- and desktop-friendly code review in the *
 - Do **not** waste turns hand-counting `+added / -deleted` line numbers: the MCP server computes exact live git stats automatically.
 
 ### 2. Synthesize chapters & reasoning from the conversation
-Partition **all** changed files into logical feature / domain slices (chapters). Separate unrelated uncommitted work into its own final chapter so the user doesn't accidentally mix commits.
+Partition **all** changed files into logical feature / domain slices (chapters). Assign each changed file to **at most one** chapter (its primary slice) — never duplicate the same path across chapters. Separate unrelated uncommitted work into its own final chapter so the user doesn't accidentally mix commits.
 
 For every chapter, populate:
 - `id`: short slug (`"ch1"`, `"ch2"`, ...)
