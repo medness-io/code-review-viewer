@@ -171,7 +171,7 @@ export function App() {
   const [sidebarWidth, setSidebarWidth] = useState<number>(300);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
   const [resizing, setResizing] = useState<boolean>(false);
-  const [switcherOpen, setSwitcherOpen] = useState<boolean>(false);
+  const [showLauncher, setShowLauncher] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [syncDoneWithStage, setSyncDoneWithStage] = useState<boolean>(false);
   const [autoAdvanceOnDone, setAutoAdvanceOnDone] = useState<boolean>(true);
@@ -243,7 +243,8 @@ export function App() {
     setCommentTarget(null);
     setEditingCommentId(null);
     setCommentDraft("");
-    setSwitcherOpen(false);
+    setSettingsOpen(false);
+    setShowLauncher(false);
     setChapterMenuOpen(false);
     setActiveHunkIdx(-1);
 
@@ -455,6 +456,8 @@ export function App() {
     setCommentTarget(null);
     setEditingCommentId(null);
     setCommentDraft("");
+    setSettingsOpen(false);
+    setShowLauncher(false);
     setChapterMenuOpen(false);
     if (diffScrollRef.current) {
       diffScrollRef.current.scrollTop = 0;
@@ -1028,6 +1031,8 @@ export function App() {
     setCommentTarget(null);
     setEditingCommentId(null);
     setCommentDraft("");
+    setSettingsOpen(false);
+    setShowLauncher(false);
     await persistPendingComments(nextComments);
   }, [commentDraft, commentTarget, editingCommentId, pendingComments, persistPendingComments, showToast]);
 
@@ -1431,8 +1436,8 @@ export function App() {
           setCommentDraft("");
           return;
         }
-        if (switcherOpen) {
-          setSwitcherOpen(false);
+        if (showLauncher && payload && !payload.empty && files.length > 0) {
+          setShowLauncher(false);
           return;
         }
         if (settingsOpen) {
@@ -1611,6 +1616,7 @@ export function App() {
     activeTarget,
     chapterMenuOpen,
     commentTarget,
+    files.length,
     findOpen,
     handleToggleStageSelected,
     isDualPane,
@@ -1620,14 +1626,15 @@ export function App() {
     jumpToNextUndone,
     navigateToTarget,
     openCommentOnFocusedHunk,
+    payload,
     selectedFile,
     settingsOpen,
     shortcutsOpen,
+    showLauncher,
     sidebarCollapsed,
     stepChapter,
     stepWalkthrough,
     submitModalOpen,
-    switcherOpen,
     toggleReviewed,
     walkthroughSteps,
     wrapLines,
@@ -1643,7 +1650,9 @@ export function App() {
     );
   }
 
-  if (!payload || payload.empty || files.length === 0) {
+  const hasActiveReview = Boolean(payload && !payload.empty && files.length > 0);
+
+  if (showLauncher || !payload || payload.empty || files.length === 0) {
     return (
       <div className="app-shell">
         {toast && (
@@ -1656,16 +1665,28 @@ export function App() {
             <div className="launcher-hero">
               <div className="row-between" style={{ gap: 8 }}>
                 <div className="title-main">Code Review Viewer</div>
-                <button
-                  type="button"
-                  className="btn btn-subtle"
-                  disabled={refreshing || switchingReview}
-                  onClick={() => void handleRefreshLauncher()}
-                  title="Refresh saved reviews and workspace repos"
-                >
-                  <IconRefresh size={13} />
-                  {refreshing ? "Refreshing…" : "Refresh"}
-                </button>
+                <div className="row-nowrap" style={{ gap: 6 }}>
+                  {hasActiveReview && (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => setShowLauncher(false)}
+                      title="Back to current review (Esc)"
+                    >
+                      <IconChevronLeft size={13} /> Back
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-subtle"
+                    disabled={refreshing || switchingReview}
+                    onClick={() => void handleRefreshLauncher()}
+                    title="Refresh saved reviews and workspace repos"
+                  >
+                    <IconRefresh size={13} />
+                    {refreshing ? "Refreshing…" : "Refresh"}
+                  </button>
+                </div>
               </div>
               <p className="subtitle" style={{ margin: 0 }}>
                 {canMessage
@@ -2059,23 +2080,20 @@ export function App() {
           <div className="row-nowrap" style={{ flexShrink: 0, gap: 2 }}>
             <button
               type="button"
-              className={`icon-btn ${switcherOpen ? "icon-btn-active" : ""}`}
+              className="icon-btn"
               onClick={() => {
                 setSettingsOpen(false);
-                setSwitcherOpen((v) => !v);
+                setShowLauncher(true);
               }}
-              title="Switch review or start a new one"
-              aria-label="Switch review"
+              title="All reviews & launcher"
+              aria-label="Open review selector"
             >
               <IconSwitch />
             </button>
             <button
               type="button"
               className={`icon-btn ${settingsOpen || syncDoneWithStage ? "icon-btn-active" : ""}`}
-              onClick={() => {
-                setSwitcherOpen(false);
-                setSettingsOpen((v) => !v);
-              }}
+              onClick={() => setSettingsOpen((v) => !v)}
               title={
                 syncDoneWithStage
                   ? "Settings (Sync Done ↔ Git Stage: ON)"
@@ -2264,73 +2282,6 @@ export function App() {
                 GitHub Sponsors ↗
               </button>
             </div>
-          </div>
-        )}
-
-        {switcherOpen && (
-          <div className="switcher-drawer">
-            <div className="row-between">
-              <span className="group-label" style={{ padding: 0 }}>
-                Review Sessions ({recentReviews.length})
-              </span>
-              <div className="row-nowrap">
-                {canMessage && (
-                  <button
-                    type="button"
-                    className="btn btn-active"
-                    onClick={handleRequestGuideFromAgent}
-                  >
-                    <IconPlus size={12} /> New for chat
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={() => setSwitcherOpen(false)}
-                  aria-label="Close"
-                >
-                  <IconClose size={12} />
-                </button>
-              </div>
-            </div>
-            {recentReviews.map((rev) => {
-              const isCurrent = rev.reviewKey === payload.reviewKey;
-              return (
-                <div
-                  key={rev.reviewKey}
-                  className={`launcher-card ${isCurrent ? "launcher-card-active" : ""}`}
-                >
-                  <button
-                    type="button"
-                    className="launcher-card-main"
-                    disabled={switchingReview || isCurrent}
-                    onClick={() => void handleOpenSavedReview(rev.reviewKey)}
-                  >
-                    <div className="file-name truncate">
-                      {isCurrent ? "● " : ""}
-                      {rev.title}
-                    </div>
-                    <div className="subtitle truncate">
-                      {rev.repos.map((r) => `${r.name}@${r.branch}`).join(", ")} ·{" "}
-                      {rev.totals.files} files ·{" "}
-                      <span className="stat-add">+{rev.totals.added}</span>{" "}
-                      <span className="stat-del">-{rev.totals.deleted}</span>
-                    </div>
-                  </button>
-                  {!isCurrent && (
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      onClick={() => void handleDeleteSavedReview(rev.reviewKey)}
-                      title="Remove from history"
-                      aria-label="Remove"
-                    >
-                      <IconClose size={12} />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
           </div>
         )}
 
