@@ -1959,6 +1959,15 @@ mark.find-mark-active {
   flex-direction: column;
 }
 
+.intro-shell .diff-scroll {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent 100%);
+}
+
+.intro-shell .overview-wrap {
+  padding-bottom: 44px;
+}
+
 .launcher-shell {
   flex-direction: column;
 }
