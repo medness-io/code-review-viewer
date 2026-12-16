@@ -186,7 +186,9 @@ export function App() {
   const [detectedRepos, setDetectedRepos] = useState<DetectedRepoSummary[]>([]);
   const [switchingReview, setSwitchingReview] = useState<boolean>(false);
 
-  const [controlsCollapsed, setControlsCollapsed] = useState<boolean>(false);
+  const [controlsCollapsed, setControlsCollapsed] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth < 640 : false
+  );
   const [notesCollapsed, setNotesCollapsed] = useState<boolean>(false);
   const [activeHunkIdx, setActiveHunkIdx] = useState<number>(-1);
   const [activeHintIdx, setActiveHintIdx] = useState<number>(-1);
@@ -3831,6 +3833,110 @@ export function App() {
             ) : null}
           </div>
         )}
+
+        {!isDualPane &&
+          selectedFile &&
+          !commentTarget &&
+          !submitModalOpen &&
+          !shortcutsOpen && (
+            <nav className="mobile-dock" aria-label="Quick mobile review actions">
+              <div className="row-nowrap" style={{ gap: 4 }}>
+                {hunkCount > 0 && (
+                  <div className="mobile-dock-group">
+                    <button
+                      type="button"
+                      className="mobile-dock-btn"
+                      onClick={() =>
+                        mechanicalCount > 0 && relevantHunkIndices.length > 0
+                          ? jumpToRelevantHunk(-1)
+                          : jumpToHunk(-1)
+                      }
+                      title={
+                        mechanicalCount > 0 && relevantHunkIndices.length > 0
+                          ? "Previous relevant change"
+                          : "Previous change"
+                      }
+                      aria-label="Previous change"
+                    >
+                      <IconChevronUp size={15} />
+                    </button>
+                    <span className="mobile-dock-count">
+                      {mechanicalCount > 0 && relevantHunkIndices.length > 0
+                        ? `${relevantHunkIndices.length} rel`
+                        : `${hunkCount}Δ`}
+                    </span>
+                    <button
+                      type="button"
+                      className="mobile-dock-btn"
+                      onClick={() =>
+                        mechanicalCount > 0 && relevantHunkIndices.length > 0
+                          ? jumpToRelevantHunk(1)
+                          : jumpToHunk(1)
+                      }
+                      title={
+                        mechanicalCount > 0 && relevantHunkIndices.length > 0
+                          ? "Next relevant change"
+                          : "Next change"
+                      }
+                      aria-label="Next change"
+                    >
+                      <IconChevronDown size={15} />
+                    </button>
+                  </div>
+                )}
+
+                {resolvedHints.length > 0 && (
+                  <button
+                    type="button"
+                    className="mobile-dock-btn mobile-dock-hint"
+                    onClick={() => jumpToHint(1)}
+                    title="Jump to next review hint"
+                    aria-label="Next review hint"
+                  >
+                    <IconHint size={14} />
+                    <span>
+                      {activeHintIdx >= 0
+                        ? `${activeHintIdx + 1}/${resolvedHints.length}`
+                        : resolvedHints.length}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              <div className="row-nowrap" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className={`mobile-dock-action ${
+                    effectiveDoneKeys.has(selectedFile.fileKey)
+                      ? "mobile-dock-action-done"
+                      : ""
+                  }`}
+                  disabled={syncDoneWithStage && stagingBusy}
+                  onClick={() => void toggleReviewed(selectedFile)}
+                  title={
+                    syncDoneWithStage
+                      ? "Mark done & stage file"
+                      : "Mark file reviewed"
+                  }
+                >
+                  <IconCheck size={13} />
+                  {effectiveDoneKeys.has(selectedFile.fileKey)
+                    ? "Done"
+                    : syncDoneWithStage && selectedStageState === "unstaged"
+                      ? "Stage"
+                      : "Done"}
+                </button>
+                <button
+                  type="button"
+                  className="mobile-dock-action mobile-dock-next"
+                  onClick={() => stepWalkthrough(1)}
+                  title="Next file or chapter"
+                >
+                  Next <IconChevronRight size={14} />
+                </button>
+              </div>
+            </nav>
+          )}
       </main>
 
       {submitModalOpen && (
