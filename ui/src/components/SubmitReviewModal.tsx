@@ -54,7 +54,13 @@ export function SubmitReviewModal({
               Pending Review Comments ({comments.length})
             </span>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onClose}
+            title="Close modal (Esc)"
+            aria-label="Close"
+          >
             <IconClose />
           </button>
         </div>
@@ -136,6 +142,7 @@ export function SubmitReviewModal({
                   className="btn"
                   disabled={submitting}
                   onClick={onClearAll}
+                  title="Discard all pending review comments"
                 >
                   Clear all
                 </button>
@@ -145,6 +152,7 @@ export function SubmitReviewModal({
                     className="btn btn-subtle"
                     disabled={submitting}
                     onClick={onCopyMarkdown}
+                    title="Copy all pending comments as formatted Markdown"
                   >
                     Copy Markdown
                   </button>
@@ -154,6 +162,7 @@ export function SubmitReviewModal({
                       className="btn btn-primary"
                       disabled={submitting}
                       onClick={onSubmit}
+                      title="Send all pending review comments to the active chat (Cmd/Ctrl+Enter)"
                     >
                       {submitting
                         ? "Submitting…"

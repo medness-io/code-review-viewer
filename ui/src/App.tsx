@@ -1701,6 +1701,7 @@ export function App() {
                     className="btn btn-primary"
                     disabled={switchingReview}
                     onClick={handleRequestGuideFromAgent}
+                    title="Ask the agent to generate a structured review guide for this conversation"
                   >
                     Generate Review Guide for This Conversation
                   </button>
@@ -1727,6 +1728,11 @@ export function App() {
                       className="btn btn-subtle"
                       disabled={switchingReview || repo.dirtyCount === 0}
                       onClick={() => void handleOpenRawRepo(repo.path)}
+                      title={
+                        repo.dirtyCount === 0
+                          ? "No uncommitted changes in this repository"
+                          : `Open live uncommitted diff for ${repo.name}`
+                      }
                     >
                       {repo.dirtyCount === 0 ? "Clean" : "Open diff"}
                     </button>
@@ -1745,6 +1751,7 @@ export function App() {
                       className="launcher-card-main"
                       disabled={switchingReview}
                       onClick={() => void handleOpenSavedReview(rev.reviewKey)}
+                      title={`Open saved review: ${rev.title}`}
                     >
                       <div className="file-name truncate">{rev.title}</div>
                       <div className="subtitle truncate">
@@ -1778,6 +1785,7 @@ export function App() {
                     type="button"
                     className="gap-btn"
                     onClick={() => void handleOpenSponsor()}
+                    title="Open GitHub Sponsors page in browser"
                   >
                     Support on GitHub Sponsors
                   </button>
@@ -1786,6 +1794,7 @@ export function App() {
                   type="button"
                   className="sponsor-dismiss-btn"
                   onClick={() => void handleDismissSponsor()}
+                  title="Dismiss this note permanently"
                 >
                   Dismiss
                 </button>
@@ -2052,6 +2061,7 @@ export function App() {
                   setEditingCommentId(null);
                   setCommentDraft("");
                 }}
+                title="Cancel comment (Esc)"
               >
                 Cancel
                 <kbd className="btn-kbd">Esc</kbd>
@@ -2148,6 +2158,7 @@ export function App() {
                 aria-selected={viewMode === "tree"}
                 className={`segmented-btn ${viewMode === "tree" ? "segmented-btn-active" : ""}`}
                 onClick={() => setViewMode("tree")}
+                title="Directory tree view (t)"
               >
                 Tree
               </button>
@@ -2157,6 +2168,7 @@ export function App() {
                 aria-selected={viewMode === "chapters"}
                 className={`segmented-btn ${viewMode === "chapters" ? "segmented-btn-active" : ""}`}
                 onClick={() => setViewMode("chapters")}
+                title="Guided chapters view (t)"
               >
                 Chapters
               </button>
@@ -2180,6 +2192,7 @@ export function App() {
                 type="button"
                 className={`filter-tab ${filter === tab.id ? "filter-tab-active" : ""}`}
                 onClick={() => setFilter(tab.id)}
+                title={`Filter files: ${tab.label}`}
               >
                 {tab.label}
               </button>
@@ -2219,6 +2232,7 @@ export function App() {
                 type="button"
                 className="icon-btn"
                 onClick={() => setSettingsOpen(false)}
+                title="Close settings (Esc)"
                 aria-label="Close settings"
               >
                 <IconClose size={12} />
@@ -2278,6 +2292,7 @@ export function App() {
                 type="button"
                 className="gap-btn settings-footer-link"
                 onClick={() => void handleOpenSponsor()}
+                title="Support Code Review Viewer on GitHub Sponsors"
               >
                 GitHub Sponsors ↗
               </button>
@@ -2690,6 +2705,7 @@ export function App() {
                     setActiveTarget(null);
                     setChapterMenuOpen(false);
                   }}
+                  title="Show all chapters and goals overview"
                 >
                   <span className="truncate">
                     <strong>All chapters</strong> — Review intro &amp; goals
@@ -2710,6 +2726,7 @@ export function App() {
                       isCur ? "chapter-popover-item-active" : ""
                     }`}
                     onClick={() => openChapterOverview(g.chapter.id)}
+                    title={`Open chapter overview: ${g.chapter.title}`}
                   >
                     <span className="truncate">
                       <strong>{g.chapterIndex + 1}.</strong> {g.chapter.title}
@@ -2759,6 +2776,13 @@ export function App() {
                             setActiveHunkIdx(-1);
                             setDiffScope(sc.id);
                           }}
+                          title={
+                            sc.id === "head"
+                              ? "All working tree changes vs base ref (u)"
+                              : sc.id === "unstaged"
+                                ? "Only unstaged working tree delta (u)"
+                                : "Only staged index changes"
+                          }
                         >
                           {sc.label}
                         </button>
@@ -2778,6 +2802,13 @@ export function App() {
                           aria-selected={layoutMode === mode}
                           className={`segmented-btn ${layoutMode === mode ? "segmented-btn-active" : ""}`}
                           onClick={() => setLayoutMode(mode)}
+                          title={
+                            mode === "auto"
+                              ? "Automatically switch between Split and 1-column based on pane width"
+                              : mode === "unified"
+                                ? "Force 1-column unified diff"
+                                : "Force side-by-side split diff"
+                          }
                         >
                           {mode === "auto"
                             ? `Auto (${effectiveLayout === "split" ? "Split" : "1-col"})`
@@ -3490,6 +3521,7 @@ export function App() {
                 type="button"
                 className="icon-btn"
                 onClick={() => setShortcutsOpen(false)}
+                title="Close shortcuts (Esc)"
                 aria-label="Close"
               >
                 <IconClose />

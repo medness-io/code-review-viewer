@@ -113,6 +113,7 @@ export function ReviewIntro({
                   type="button"
                   className={`intro-chapter-card ${isAllDone ? "intro-chapter-card-done" : ""}`}
                   onClick={() => onOpenChapter(ch.id)}
+                  title={`Open chapter overview: ${cleanTitle(ch.title)}`}
                 >
                   <div className="row-between" style={{ gap: 8 }}>
                     <span className="row-nowrap" style={{ minWidth: 0, flex: 1, gap: 8 }}>
@@ -150,7 +151,12 @@ export function ReviewIntro({
               {filesReviewedTotal && filesReviewedTotal >= 50
                 ? `Reviewed ${filesReviewedTotal}+ files with Code Review Viewer?`
                 : "Finding Code Review Viewer helpful?"}{" "}
-              <button type="button" className="gap-btn" onClick={onOpenSponsor}>
+              <button
+                type="button"
+                className="gap-btn"
+                onClick={onOpenSponsor}
+                title="Open GitHub Sponsors page in browser"
+              >
                 Support on GitHub Sponsors
               </button>
             </span>
@@ -158,6 +164,7 @@ export function ReviewIntro({
               type="button"
               className="sponsor-dismiss-btn"
               onClick={onDismissSponsor}
+              title="Dismiss this note permanently"
             >
               Dismiss
             </button>
