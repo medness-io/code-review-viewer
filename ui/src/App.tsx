@@ -3931,12 +3931,12 @@ export function App() {
           !submitModalOpen &&
           !shortcutsOpen && (
             <nav className="mobile-dock" aria-label="Quick mobile review actions">
-              <div className="row-nowrap" style={{ gap: 4 }}>
+              <div className="row-nowrap" style={{ gap: 2 }}>
                 {hunkCount > 0 && (
-                  <div className="mobile-dock-group">
+                  <div className="hunk-nav-group">
                     <button
                       type="button"
-                      className="mobile-dock-btn"
+                      className="icon-btn"
                       onClick={() =>
                         mechanicalCount > 0 && relevantHunkIndices.length > 0
                           ? jumpToRelevantHunk(-1)
@@ -3949,16 +3949,16 @@ export function App() {
                       }
                       aria-label="Previous change"
                     >
-                      <IconChevronUp size={15} />
+                      <IconChevronUp />
                     </button>
-                    <span className="mobile-dock-count">
+                    <span className="hunk-counter">
                       {mechanicalCount > 0 && relevantHunkIndices.length > 0
                         ? `${relevantHunkIndices.length} rel`
                         : `${hunkCount}Δ`}
                     </span>
                     <button
                       type="button"
-                      className="mobile-dock-btn"
+                      className="icon-btn"
                       onClick={() =>
                         mechanicalCount > 0 && relevantHunkIndices.length > 0
                           ? jumpToRelevantHunk(1)
@@ -3971,36 +3971,37 @@ export function App() {
                       }
                       aria-label="Next change"
                     >
-                      <IconChevronDown size={15} />
+                      <IconChevronDown />
                     </button>
                   </div>
                 )}
 
                 {resolvedHints.length > 0 && (
-                  <button
-                    type="button"
-                    className="mobile-dock-btn mobile-dock-hint"
-                    onClick={() => jumpToHint(1)}
-                    title="Jump to next review hint"
-                    aria-label="Next review hint"
-                  >
-                    <IconHint size={14} />
-                    <span>
+                  <>
+                    {hunkCount > 0 && <span className="toolbar-sep" />}
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn-hint"
+                      onClick={() => jumpToHint(1)}
+                      title="Jump to next review hint (h)"
+                      aria-label="Next review hint"
+                    >
+                      <IconHint size={13} />
+                    </button>
+                    <span className="hint-counter">
                       {activeHintIdx >= 0
                         ? `${activeHintIdx + 1}/${resolvedHints.length}`
                         : resolvedHints.length}
                     </span>
-                  </button>
+                  </>
                 )}
               </div>
 
-              <div className="row-nowrap" style={{ gap: 6 }}>
+              <div className="row-nowrap" style={{ gap: 4 }}>
                 <button
                   type="button"
-                  className={`mobile-dock-action ${
-                    effectiveDoneKeys.has(selectedFile.fileKey)
-                      ? "mobile-dock-action-done"
-                      : ""
+                  className={`btn ${
+                    effectiveDoneKeys.has(selectedFile.fileKey) ? "btn-active" : ""
                   }`}
                   disabled={syncDoneWithStage && stagingBusy}
                   onClick={() => void toggleReviewed(selectedFile)}
@@ -4010,7 +4011,7 @@ export function App() {
                       : "Mark file reviewed"
                   }
                 >
-                  <IconCheck size={13} />
+                  {effectiveDoneKeys.has(selectedFile.fileKey) && <IconCheck size={12} />}
                   {effectiveDoneKeys.has(selectedFile.fileKey)
                     ? "Done"
                     : syncDoneWithStage && selectedStageState === "unstaged"
@@ -4019,11 +4020,11 @@ export function App() {
                 </button>
                 <button
                   type="button"
-                  className="mobile-dock-action mobile-dock-next"
+                  className="btn btn-subtle"
                   onClick={() => stepWalkthrough(1)}
                   title="Next file or chapter"
                 >
-                  Next <IconChevronRight size={14} />
+                  Next <IconChevronRight size={13} />
                 </button>
               </div>
             </nav>
