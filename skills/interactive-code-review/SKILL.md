@@ -16,18 +16,17 @@ Use this skill to open a rich, mobile- and desktop-friendly code review in the *
 
 ## Workflow
 
-### 0. Delegate diff analysis to a subagent (keep main context clean)
+### 0. Scope strictly to this conversation & delegate to a subagent
+- **Conversation-scoped by default:** Only include repositories and changes actually worked on or discussed in this conversation (unless the user explicitly asks for *"all repos"* or names another repo/branch). In a multi-repo workspace, **never** sweep in unrelated dirty sibling repositories.
+- **If this conversation's work is already committed** (clean `git status` in the touched repo), review the commits from this conversation by setting `baseRef` to the parent commit before this conversation's work (or `main`) instead of pulling in unrelated dirty repos.
 - Unless the change set is tiny (≤ 3 files already in context), **do not** run large `git diff` / file-reading loops in the main conversation.
 - Launch a subagent via `invoke_subagent` (`TypeName: "self"`, `Role: "Diff Review Analyst"`) with:
-  1. A **5–10 line Context Brief** from this conversation: active repo path(s), `baseRef` (`"HEAD"` or branch name), task goal, key trade-offs/decisions, build/test verification status, and any unrelated uncommitted files to isolate.
+  1. A **5–10 line Context Brief** from this conversation: **only** the conversation's relevant repo path(s), `baseRef` (`"HEAD"` or base commit/branch), task goal, key trade-offs/decisions, build/test verification status, and any unrelated uncommitted files in that same repo to exclude (`include_unlisted: false`) or isolate.
   2. Instructions to execute Steps 1–2 below using **read-only** `git` and file tools, and return **only** the final JSON object (`title`, `summary`, `repos`, `chapters`) matching Step 3.
   3. An explicit instruction **NOT** to call `open_review_guide` itself — the **main agent** must make the single `open_review_guide` MCP call in Step 3 (with its own `conversation_id`) so the side pane auto-opens in the main conversation and batch review comments route back to the main chat.
 
-### 1. Discover uncommitted (or requested branch) changes
-- For every active workspace git repository with changes, run:
-  ```bash
-  git -C <repoPath> status --porcelain=v1 -uall
-  ```
+### 1. Discover changes in the scoped repo(s)
+- For each repository scoped in Step 0, inspect `git -C <repoPath> status --porcelain=v1 -uall` (for `baseRef: "HEAD"`) or `git -C <repoPath> diff --name-status <baseRef>` (for committed conversation/branch work).
 - Inspect the relevant diffs (`git diff` and new files) so your notes reflect the actual code — not memory alone.
 - Do **not** waste turns hand-counting `+added / -deleted` line numbers: the MCP server computes exact live git stats automatically.
 

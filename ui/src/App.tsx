@@ -968,7 +968,7 @@ export function App() {
         content: [
           {
             type: "text",
-            text: "Prepare an interactive code review guide for all uncommitted changes and open it in Code Review Viewer.",
+            text: "Prepare an interactive code review guide for the changes we worked on in this conversation and open it in Code Review Viewer.",
           },
         ],
       });
