@@ -50,9 +50,8 @@ For every file in `chapter.files`, provide:
   - `"plumbing"` = thin ports/facades, DTOs, barrel exports, route wiring, docs
   - `"test"` = unit/integration tests
   - `"infra"` = Terraform, CI/CD, app hosting YAML, env configs
-- `note`:
-  - For `"core"` files: 2–3 concrete sentences on *what* changed and *which* invariants/edge cases to check.
-  - For `"plumbing"` / `"test"` / `"infra"` files: 1 crisp sentence stating purpose or test coverage.
+- `note`: 1 crisp sentence summarizing *what* changed in this file (shown in compact Short note mode).
+- `detail` *(optional, for complex `"core"` files)*: 2–3 concrete sentences explaining invariants, edge cases, or trade-offs to verify (expanded on `Shift+R`).
 - `hints` *(optional, keep strictly sparse)*:
   - Emit **0 hints** on small or obvious files. Only emit **1–4 high-signal inline hints** on long or complex files:
     - `{ "line": 142, "endLine": 158, "match": "verifyPreviewToken", "kind": "focus" | "skip", "text": "..." }`

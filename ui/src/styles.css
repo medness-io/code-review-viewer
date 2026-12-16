@@ -986,18 +986,41 @@ button:focus-visible {
 }
 
 .file-notes-body {
-  margin-top: 6px;
+  margin-top: 7px;
   padding-left: 18px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 5px;
 }
 
 .file-context-bar p {
   margin: 0;
-  font-size: 12px;
+  font-size: 13.5px;
   color: var(--text-secondary);
-  line-height: 1.45;
+  line-height: 1.55;
+}
+
+.file-note-primary {
+  color: var(--text-primary) !important;
+}
+
+.file-note-detail {
+  color: var(--text-secondary);
+}
+
+.file-note-chapter {
+  font-size: 12.5px !important;
+}
+
+.file-note-more {
+  font-size: 12px;
+}
+
+@media (max-width: 719px) {
+  .file-context-bar p {
+    font-size: 14px;
+    line-height: 1.55;
+  }
 }
 
 /* Diff scroll & table */
@@ -2190,4 +2213,18 @@ mark.find-mark-active {
   padding: 0 10px;
   border-top: 1px solid var(--border-primary);
   background: var(--bg-primary);
+}
+
+.icon-btn-notes-detailed {
+  position: relative;
+}
+
+.note-mode-plus {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--accent);
 }

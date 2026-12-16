@@ -102,7 +102,7 @@ You can also open **Code Review Viewer** directly from Antigravity's side pane *
 | `Shift+↑` / `Shift+↓` | Unfold 10 lines above / below focused change |
 | `Cmd/Ctrl+Shift+↑` / `↓` | Unfold entire section above / below focused change |
 | `z` | Collapse / expand top controls toolbar |
-| `r` | Collapse / expand Review notes bar |
+| `r` / `Shift+R` | Toggle Review notes (`hidden` ↔ `short`) / expand `detailed` notes |
 | `b` | Collapse / expand left sidebar |
 | `t` | Toggle Tree / Chapters sidebar view |
 | `?` | Show / hide keyboard shortcuts |

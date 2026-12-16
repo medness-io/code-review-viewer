@@ -726,11 +726,13 @@ def _build_review_payload(
         role: str | None,
         note: str,
         raw_hints: Any = None,
+        detail: str = "",
     ) -> int | None:
         repo_root = Path(repo_entry["path"])
         rel_norm, target = _safe_file_path(repo_root, rel_path)
         file_key = f"{repo_entry['id']}::{rel_norm}"
         clean_note = note.strip()
+        clean_detail = detail.strip()
         norm_role = _normalize_role(role, rel_norm)
         norm_hints = _normalize_hints(raw_hints)
 
@@ -744,6 +746,14 @@ def _build_review_payload(
                     f"{existing['note']}\n{prefix}{clean_note}"
                     if existing["note"]
                     else f"{prefix}{clean_note}"
+                )
+            if clean_detail and clean_detail not in existing.get("detail", ""):
+                prefix = f"[{chapter_title}] " if chapter_id != existing["chapterId"] else ""
+                prev_detail = existing.get("detail", "")
+                existing["detail"] = (
+                    f"{prev_detail}\n{prefix}{clean_detail}"
+                    if prev_detail
+                    else f"{prefix}{clean_detail}"
                 )
             if norm_hints:
                 existing_hints = existing.setdefault("hints", [])
@@ -785,6 +795,8 @@ def _build_review_payload(
             "isBinary": is_binary,
             "note": clean_note,
         }
+        if clean_detail:
+            file_entry["detail"] = clean_detail
         if norm_hints:
             file_entry["hints"] = norm_hints
         files_flat.append(file_entry)
@@ -813,6 +825,7 @@ def _build_review_payload(
                 role=rf.get("role"),
                 note=str(rf.get("note") or ""),
                 raw_hints=rf.get("hints"),
+                detail=str(rf.get("detail") or ""),
             )
             if f_idx is not None:
                 ch_file_indices.append(f_idx)
@@ -1036,6 +1049,8 @@ def _apply_review_patch(
                 merged["role"] = f_patch["role"]
             if "note" in f_patch and f_patch["note"] is not None:
                 merged["note"] = str(f_patch["note"])
+            if "detail" in f_patch and f_patch["detail"] is not None:
+                merged["detail"] = str(f_patch["detail"])
             if "hints" in f_patch:
                 merged["hints"] = f_patch["hints"]
             if target_ch_id and target_ch_id in chapters_by_id and target_ch_id != str(found_ch.get("id")):
@@ -1062,6 +1077,8 @@ def _apply_review_patch(
                 "role": f_patch.get("role") or "core",
                 "note": str(f_patch.get("note") or ""),
             }
+            if "detail" in f_patch and f_patch["detail"]:
+                new_entry["detail"] = str(f_patch["detail"])
             if "hints" in f_patch and f_patch["hints"]:
                 new_entry["hints"] = f_patch["hints"]
             dest_ch.setdefault("files", []).append(new_entry)

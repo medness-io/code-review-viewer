@@ -156,3 +156,10 @@ export const IconHint = ({ size = 13, className }: IconProps) => (
     <path d="M6.5 12.75h3" />
   </svg>
 );
+
+export const IconNote = ({ size = 13, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <rect x="2.5" y="2.25" width="11" height="11.5" rx="1.5" />
+    <path d="M5 5.75h6M5 8.25h6M5 10.75h3.5" />
+  </svg>
+);

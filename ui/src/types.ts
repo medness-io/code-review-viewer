@@ -41,6 +41,7 @@ export interface ReviewFileItem {
   deleted: number;
   isBinary: boolean;
   note: string;
+  detail?: string;
   hints?: ReviewHint[];
 }
 

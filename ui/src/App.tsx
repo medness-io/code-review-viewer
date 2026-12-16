@@ -21,6 +21,7 @@ import {
   IconFileFull,
   IconHint,
   IconKeyboard,
+  IconNote,
   IconPlus,
   IconRefresh,
   IconSettings,
@@ -70,6 +71,7 @@ import type {
 type FilterKind = "all" | FileRole | "unreviewed" | "staged";
 type LayoutMode = "auto" | "unified" | "split";
 type SidebarViewMode = "tree" | "chapters";
+type NotesMode = "hidden" | "short" | "detailed";
 
 interface CommentTarget {
   fileKey: string;
@@ -109,7 +111,7 @@ const SHORTCUT_ITEMS: Array<{ keys: string[]; label: string }> = [
   { keys: ["Shift", "↑ / ↓"], label: "Unfold 10 lines above / below focused change" },
   { keys: ["Cmd/Ctrl+Shift", "↑ / ↓"], label: "Unfold entire section above / below focused change" },
   { keys: ["z"], label: "Collapse / expand top controls toolbar" },
-  { keys: ["r"], label: "Collapse / expand Review notes bar" },
+  { keys: ["r", "Shift+R"], label: "Toggle Review notes (hidden / short) · Shift+R for detailed" },
   { keys: ["b"], label: "Collapse / expand sidebar (or switch pane in narrow view)" },
   { keys: ["t"], label: "Toggle Tree / Chapters sidebar view" },
   { keys: ["?"], label: "Show / hide keyboard shortcuts" },
@@ -126,6 +128,33 @@ const FEEDBACK_URL = "https://github.com/medness-io/code-review-viewer/issues/ne
 
 function cleanChapterTitle(title: string): string {
   return title.replace(/^\d+[.)]\s+/, "").trim() || title;
+}
+
+function splitFileNotes(
+  note: string,
+  detail?: string
+): { shortText: string; detailText: string } {
+  const cleanNote = (note || "").trim();
+  const cleanDetail = (detail || "").trim();
+  if (cleanDetail) {
+    return { shortText: cleanNote, detailText: cleanDetail };
+  }
+  if (!cleanNote) return { shortText: "", detailText: "" };
+  const nlIdx = cleanNote.indexOf("\n");
+  if (nlIdx > 0) {
+    return {
+      shortText: cleanNote.slice(0, nlIdx).trim(),
+      detailText: cleanNote.slice(nlIdx + 1).trim(),
+    };
+  }
+  const sentenceMatch = cleanNote.match(/^(.+?[.!?])\s+(.+)$/);
+  if (sentenceMatch) {
+    return {
+      shortText: sentenceMatch[1].trim(),
+      detailText: sentenceMatch[2].trim(),
+    };
+  }
+  return { shortText: cleanNote, detailText: "" };
 }
 
 function splitDisplayPath(repoName: string, relPath: string): { dir: string; file: string } {
@@ -197,7 +226,7 @@ export function App() {
   const [controlsCollapsed, setControlsCollapsed] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth < 640 : false
   );
-  const [notesCollapsed, setNotesCollapsed] = useState<boolean>(false);
+  const [notesMode, setNotesMode] = useState<NotesMode>("short");
   const [activeHunkIdx, setActiveHunkIdx] = useState<number>(-1);
   const [activeHintIdx, setActiveHintIdx] = useState<number>(-1);
   const [hintsExpanded, setHintsExpanded] = useState<boolean>(false);
@@ -1764,6 +1793,11 @@ export function App() {
         jumpToHint(-1);
         return;
       }
+      if (e.shiftKey && e.key === "R" && selectedFile) {
+        e.preventDefault();
+        setNotesMode((m) => (m === "detailed" ? "short" : "detailed"));
+        return;
+      }
       if (e.key === "]") {
         e.preventDefault();
         stepChapter(1);
@@ -1833,7 +1867,7 @@ export function App() {
         setControlsCollapsed((v) => !v);
       } else if (key === "r" && selectedFile) {
         e.preventDefault();
-        setNotesCollapsed((v) => !v);
+        setNotesMode((m) => (m === "hidden" ? "short" : "hidden"));
       } else if (key === "b") {
         e.preventDefault();
         if (isDualPane) {
@@ -3465,18 +3499,30 @@ export function App() {
         {/* FIXED, SEPARATELY COLLAPSIBLE FILE REVIEW NOTES BAR */}
         {selectedFile && (() => {
           const { dir, file } = splitDisplayPath(selectedFile.repoName, selectedFile.path);
+          const { shortText, detailText } = splitFileNotes(
+            selectedFile.note,
+            selectedFile.detail
+          );
+          const hasAnyNotes = Boolean(
+            shortText || detailText || currentChapterGroup?.chapter.goal
+          );
+          const hasMoreDetail = Boolean(detailText || currentChapterGroup?.chapter.goal);
           return (
           <div className="file-context-bar">
             <button
               type="button"
               className="file-notes-toggle"
-              onClick={() => setNotesCollapsed((v) => !v)}
-              aria-expanded={!notesCollapsed}
-              title={`${selectedFile.repoName}/${selectedFile.path} — collapse / expand notes (r)`}
+              onClick={() =>
+                setNotesMode((m) =>
+                  m === "hidden" ? "short" : m === "short" && hasMoreDetail ? "detailed" : "hidden"
+                )
+              }
+              aria-expanded={notesMode !== "hidden"}
+              title={`${selectedFile.repoName}/${selectedFile.path} — toggle notes (r) · detailed (Shift+R)`}
             >
               <span className="row-nowrap" style={{ gap: 6, minWidth: 0, flex: 1 }}>
                 <span className="chapter-chevron">
-                  {notesCollapsed ? (
+                  {notesMode === "hidden" ? (
                     <IconChevronRight size={13} />
                   ) : (
                     <IconChevronDown size={13} />
@@ -3510,13 +3556,31 @@ export function App() {
                 )}
               </span>
             </button>
-            {!notesCollapsed && (selectedFile.note || currentChapterGroup?.chapter.goal) && (
+            {notesMode !== "hidden" && hasAnyNotes && (
               <div className="file-notes-body">
-                {selectedFile.note && (
-                  <p style={{ color: "var(--text-primary)" }}>{selectedFile.note}</p>
+                {shortText && (
+                  <p className="file-note-primary">
+                    {shortText}
+                    {notesMode === "short" && hasMoreDetail && (
+                      <>
+                        {" "}
+                        <button
+                          type="button"
+                          className="gap-btn file-note-more"
+                          onClick={() => setNotesMode("detailed")}
+                          title="Show detailed review note (Shift+R)"
+                        >
+                          More
+                        </button>
+                      </>
+                    )}
+                  </p>
                 )}
-                {currentChapterGroup?.chapter.goal && (
-                  <p>
+                {notesMode === "detailed" && detailText && (
+                  <p className="file-note-detail">{detailText}</p>
+                )}
+                {notesMode === "detailed" && currentChapterGroup?.chapter.goal && (
+                  <p className="file-note-chapter">
                     <button
                       type="button"
                       className="gap-btn"
@@ -3526,6 +3590,19 @@ export function App() {
                       {currentChapterGroup.chapter.title}
                     </button>{" "}
                     — {currentChapterGroup.chapter.goal}
+                    {shortText && (
+                      <>
+                        {" · "}
+                        <button
+                          type="button"
+                          className="gap-btn file-note-more"
+                          onClick={() => setNotesMode("short")}
+                          title="Collapse to short summary (Shift+R)"
+                        >
+                          Less
+                        </button>
+                      </>
+                    )}
                   </p>
                 )}
               </div>
@@ -3997,6 +4074,30 @@ export function App() {
                         </span>
                       </>
                     )}
+
+                    {(hunkCount > 0 || resolvedHints.length > 0) && (
+                      <span className="toolbar-sep" />
+                    )}
+                    <button
+                      type="button"
+                      className={`icon-btn ${
+                        notesMode === "detailed"
+                          ? "icon-btn-active icon-btn-notes-detailed"
+                          : notesMode === "short"
+                            ? "icon-btn-active"
+                            : ""
+                      }`}
+                      onClick={() =>
+                        setNotesMode((m) =>
+                          m === "hidden" ? "short" : m === "short" ? "detailed" : "hidden"
+                        )
+                      }
+                      title={`Review notes: ${notesMode} (tap to cycle hidden → short → detailed)`}
+                      aria-label={`Review notes: ${notesMode}`}
+                    >
+                      <IconNote size={13} />
+                      {notesMode === "detailed" && <span className="note-mode-plus">+</span>}
+                    </button>
                   </div>
 
                   <div className="row-nowrap" style={{ gap: 4 }}>
