@@ -1101,33 +1101,35 @@ export function App() {
     [copyTextToClipboard, showToast]
   );
 
-  const renderAppFooter = () => (
-    <footer className="app-footer-bar">
-      <button
-        type="button"
-        className="app-footer-link"
-        onClick={() => void openExternalUrl(REPO_URL, "repository")}
-        title="Open source on GitHub (MIT License)"
-      >
-        Open source (MIT)
-      </button>
-      <div className="app-footer-links">
+  const renderAppFooter = (variant: "launcher" | "intro") => (
+    <footer className={`app-footer-bar app-footer-${variant}`}>
+      <div className="app-footer-inner">
         <button
           type="button"
           className="app-footer-link"
-          onClick={() => void openExternalUrl(FEEDBACK_URL, "feedback")}
-          title="Report a bug or request a feature on GitHub Issues"
+          onClick={() => void openExternalUrl(REPO_URL, "repository")}
+          title="Open source on GitHub (MIT License)"
         >
-          Feedback ↗
+          Open source (MIT)
         </button>
-        <button
-          type="button"
-          className="app-footer-link app-footer-link-accent"
-          onClick={() => void openExternalUrl(SPONSOR_URL, "GitHub Sponsors")}
-          title="Support Code Review Viewer on GitHub Sponsors"
-        >
-          GitHub Sponsors ↗
-        </button>
+        <div className="app-footer-links">
+          <button
+            type="button"
+            className="app-footer-link"
+            onClick={() => void openExternalUrl(FEEDBACK_URL, "feedback")}
+            title="Report a bug or request a feature on GitHub Issues"
+          >
+            Feedback ↗
+          </button>
+          <button
+            type="button"
+            className="app-footer-link"
+            onClick={() => void openExternalUrl(SPONSOR_URL, "GitHub Sponsors")}
+            title="Support Code Review Viewer on GitHub Sponsors"
+          >
+            GitHub Sponsors ↗
+          </button>
+        </div>
       </div>
     </footer>
   );
@@ -1797,7 +1799,7 @@ export function App() {
             )}
           </div>
         </div>
-        {renderAppFooter()}
+        {renderAppFooter("launcher")}
       </div>
     );
   }
@@ -3141,7 +3143,7 @@ export function App() {
                 navigateToTarget(walkthroughSteps[0].target);
               }
             }}
-            footer={renderAppFooter()}
+            footer={renderAppFooter("intro")}
             scrollRef={diffScrollRef}
           />
         ) : (

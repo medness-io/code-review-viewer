@@ -1467,11 +1467,14 @@ tr.diff-row-mech-import.row-del td.diff-code {
 
 .launcher-wrap {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 28px 16px 40px;
+  padding: 28px 16px 48px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent 100%);
 }
 
 .launcher-inner {
@@ -1962,15 +1965,32 @@ mark.find-mark-active {
 
 .app-footer-bar {
   flex-shrink: 0;
+  background: var(--bg-primary);
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.app-footer-intro {
+  border-top: 1px solid var(--border-primary);
+  padding: 7px 16px;
+}
+
+.app-footer-launcher {
+  border-top: 0;
+  padding: 8px 16px 12px;
+}
+
+.app-footer-inner {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 7px 16px;
-  border-top: 1px solid var(--border-primary);
-  background: var(--bg-secondary);
-  font-size: 11.5px;
-  color: var(--text-tertiary);
+}
+
+.app-footer-launcher .app-footer-inner {
+  max-width: 560px;
+  margin: 0 auto;
 }
 
 .app-footer-links {
@@ -1985,20 +2005,17 @@ mark.find-mark-active {
   background: transparent;
   padding: 0;
   font-family: var(--font-ui);
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-tertiary);
   cursor: pointer;
   white-space: nowrap;
+  transition: color 120ms ease;
 }
 
 .app-footer-link:hover {
-  color: var(--accent);
+  color: var(--text-primary);
   text-decoration: underline;
-}
-
-.app-footer-link-accent {
-  color: var(--accent);
 }
 
 .sidebar-title-btn {
