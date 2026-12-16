@@ -1980,8 +1980,8 @@ mark.find-mark-active {
 }
 
 .app-footer-intro {
-  border-top: 1px solid var(--border-primary);
-  padding: 7px 16px;
+  border-top: 0;
+  padding: 8px 16px 12px;
 }
 
 .app-footer-launcher {
