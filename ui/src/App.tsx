@@ -2255,15 +2255,13 @@ export function App() {
               </div>
             </div>
             <div className="settings-footer">
-              <span className="subtitle" style={{ margin: 0 }}>
-                Free &amp; open-source
-              </span>
+              <span className="settings-footer-label">Open source</span>
               <button
                 type="button"
-                className="gap-btn"
+                className="gap-btn settings-footer-link"
                 onClick={() => void handleOpenSponsor()}
               >
-                Support on GitHub Sponsors ↗
+                GitHub Sponsors ↗
               </button>
             </div>
           </div>

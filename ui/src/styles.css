@@ -1957,6 +1957,18 @@ mark.find-mark-active {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  white-space: nowrap;
+}
+
+.settings-footer-label {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+.settings-footer-link {
+  font-size: 11px;
+  text-align: right;
+  white-space: nowrap;
 }
 
 .sponsor-note {
