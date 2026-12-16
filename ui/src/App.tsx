@@ -430,6 +430,42 @@ export function App() {
     [visibleFiles, multiRepo]
   );
 
+  const allDirIds = useMemo(() => {
+    const ids: string[] = [];
+    const walk = (nodes: TreeNode[]) => {
+      for (const node of nodes) {
+        if (node.kind === "dir") {
+          ids.push(node.id);
+          walk(node.children);
+        }
+      }
+    };
+    walk(fileTree);
+    return ids;
+  }, [fileTree]);
+
+  const allChapterIds = useMemo(
+    () => chapterGroups.map((g) => g.chapter.id),
+    [chapterGroups]
+  );
+
+  const canToggleExpandAll =
+    viewMode === "tree" ? allDirIds.length > 0 : allChapterIds.length > 0;
+
+  const isAllCollapsed =
+    !search.trim() &&
+    (viewMode === "tree"
+      ? allDirIds.length > 0 && allDirIds.every((id) => collapsedDirs.has(id))
+      : allChapterIds.length > 0 && allChapterIds.every((id) => collapsedChapters.has(id)));
+
+  const handleToggleExpandCollapseAll = useCallback(() => {
+    if (viewMode === "tree") {
+      setCollapsedDirs(isAllCollapsed ? new Set() : new Set(allDirIds));
+    } else {
+      setCollapsedChapters(isAllCollapsed ? new Set() : new Set(allChapterIds));
+    }
+  }, [allChapterIds, allDirIds, isAllCollapsed, viewMode]);
+
   const commentCountByFile = useMemo(() => {
     const map = new Map<string, number>();
     for (const c of pendingComments) {
@@ -2221,18 +2257,38 @@ export function App() {
               {stagedCount}/{files.length} staged
               {partialCount > 0 ? ` · ${partialCount} partial` : ""}
             </span>
-            {!syncDoneWithStage && stageableReviewed.length > 0 && (
-              <button
-                type="button"
-                className="btn btn-active"
-                style={{ height: 22, padding: "0 7px", fontSize: 11 }}
-                disabled={stagingBusy}
-                onClick={() => void runStageAction("stage", stageableReviewed, false)}
-                title="Stage all files marked done (skips partially staged)"
-              >
-                {stagingBusy ? "Staging…" : `Stage done (${stageableReviewed.length})`}
-              </button>
-            )}
+            <div className="row-nowrap" style={{ flexShrink: 0, gap: 4 }}>
+              {canToggleExpandAll && (
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ height: 22, padding: "0 7px", fontSize: 11 }}
+                  disabled={Boolean(search.trim())}
+                  onClick={handleToggleExpandCollapseAll}
+                  title={
+                    search.trim()
+                      ? "All items stay expanded while searching"
+                      : isAllCollapsed
+                        ? `Expand all ${viewMode === "tree" ? "folders" : "chapters"}`
+                        : `Collapse all ${viewMode === "tree" ? "folders" : "chapters"}`
+                  }
+                >
+                  {isAllCollapsed ? "Expand all" : "Collapse all"}
+                </button>
+              )}
+              {!syncDoneWithStage && stageableReviewed.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-active"
+                  style={{ height: 22, padding: "0 7px", fontSize: 11 }}
+                  disabled={stagingBusy}
+                  onClick={() => void runStageAction("stage", stageableReviewed, false)}
+                  title="Stage all files marked done (skips partially staged)"
+                >
+                  {stagingBusy ? "Staging…" : `Stage done (${stageableReviewed.length})`}
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
