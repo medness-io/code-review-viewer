@@ -134,6 +134,6 @@ agy plugin validate .
 
 Released under the [MIT License](./LICENSE).
 
-Code Review Viewer is free and open-source. If it saves you time reviewing agent diffs, you can support ongoing maintenance via [GitHub Sponsors](https://github.com/sponsors/sirjasiu).
+Code Review Viewer is free and open-source. If it saves you time reviewing agent diffs, you can support ongoing maintenance via [GitHub Sponsors](https://github.com/sponsors/medness-io).
 
 *Interested in shareable GitHub PR walkthroughs for teams? Open an issue to share your use case.*

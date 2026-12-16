@@ -106,7 +106,7 @@ const IS_MAC =
   typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
 const MOD_ADD_LABEL = IS_MAC ? "⌘↵" : "Ctrl+↵";
 const MOD_SEND_LABEL = IS_MAC ? "⌘⇧↵" : "Ctrl+⇧↵";
-const SPONSOR_URL = "https://github.com/sponsors/sirjasiu";
+const SPONSOR_URL = "https://github.com/sponsors/medness-io";
 const SPONSOR_MILESTONE_FILES = 50;
 const SPONSOR_MILESTONE_REVIEWS = 5;
 
