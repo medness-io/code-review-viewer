@@ -100,6 +100,7 @@ export interface ViewerSettings {
   syncDoneWithStage: boolean;
   autoAdvanceOnDone?: boolean;
   sponsorDismissed?: boolean;
+  mobileHand?: "left" | "right";
 }
 
 export interface UsageStats {

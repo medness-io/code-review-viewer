@@ -218,6 +218,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [syncDoneWithStage, setSyncDoneWithStage] = useState<boolean>(false);
   const [autoAdvanceOnDone, setAutoAdvanceOnDone] = useState<boolean>(true);
+  const [mobileHand, setMobileHand] = useState<"left" | "right">("right");
   const [chapterMenuOpen, setChapterMenuOpen] = useState<boolean>(false);
   const [recentReviews, setRecentReviews] = useState<RecentReviewSummary[]>([]);
   const [detectedRepos, setDetectedRepos] = useState<DetectedRepoSummary[]>([]);
@@ -268,6 +269,9 @@ export function App() {
       }
       if (typeof next.settings.autoAdvanceOnDone === "boolean") {
         setAutoAdvanceOnDone(next.settings.autoAdvanceOnDone);
+      }
+      if (next.settings.mobileHand === "left" || next.settings.mobileHand === "right") {
+        setMobileHand(next.settings.mobileHand);
       }
     }
     const nextStages: Record<string, StageState> = {};
@@ -663,6 +667,21 @@ export function App() {
     },
     [payload?.reviewKey]
   );
+
+  const toggleMobileHand = useCallback(async () => {
+    const nextHand: "left" | "right" = mobileHand === "right" ? "left" : "right";
+    setMobileHand(nextHand);
+    const app = appRef.current;
+    if (!app) return;
+    try {
+      await app.callServerTool({
+        name: "save_settings",
+        arguments: { settings: { mobileHand: nextHand } },
+      });
+    } catch {
+      // Kept locally for this session.
+    }
+  }, [mobileHand]);
 
   const toggleSyncDoneWithStage = useCallback(async () => {
     const nextVal = !syncDoneWithStage;
@@ -4007,15 +4026,18 @@ export function App() {
           !commentTarget &&
           !submitModalOpen &&
           !shortcutsOpen && (
-            <nav className="mobile-dock" aria-label="Quick mobile review actions">
-              {selectedFile ? (
-                <>
-                  <div className="row-nowrap" style={{ gap: 2 }}>
+            <nav
+              className={`mobile-dock ${mobileHand === "left" ? "mobile-dock-left" : "mobile-dock-right"}`}
+              aria-label="One-handed mobile review controls"
+            >
+              <div className="mobile-dock-primary">
+                {selectedFile ? (
+                  <>
                     {hunkCount > 0 && (
-                      <div className="hunk-nav-group">
+                      <div className="mobile-dock-cluster">
                         <button
                           type="button"
-                          className="icon-btn"
+                          className="mobile-thumb-btn"
                           onClick={() =>
                             mechanicalCount > 0 && relevantHunkIndices.length > 0
                               ? jumpToRelevantHunk(-1)
@@ -4028,16 +4050,16 @@ export function App() {
                           }
                           aria-label="Previous change"
                         >
-                          <IconChevronUp />
+                          <IconChevronUp size={16} />
                         </button>
                         <span className="hunk-counter">
                           {mechanicalCount > 0 && relevantHunkIndices.length > 0
-                            ? `${relevantHunkIndices.length} rel`
-                            : `${hunkCount}Δ`}
+                            ? `${relevantHunkIndices.length}`
+                            : `${hunkCount}`}
                         </span>
                         <button
                           type="button"
-                          className="icon-btn"
+                          className="mobile-thumb-btn"
                           onClick={() =>
                             mechanicalCount > 0 && relevantHunkIndices.length > 0
                               ? jumpToRelevantHunk(1)
@@ -4050,37 +4072,31 @@ export function App() {
                           }
                           aria-label="Next change"
                         >
-                          <IconChevronDown />
+                          <IconChevronDown size={16} />
                         </button>
                       </div>
                     )}
 
                     {resolvedHints.length > 0 && (
-                      <>
-                        {hunkCount > 0 && <span className="toolbar-sep" />}
-                        <button
-                          type="button"
-                          className="icon-btn icon-btn-hint"
-                          onClick={() => jumpToHint(1)}
-                          title="Jump to next review hint (h)"
-                          aria-label="Next review hint"
-                        >
-                          <IconHint size={13} />
-                        </button>
-                        <span className="hint-counter">
+                      <button
+                        type="button"
+                        className="mobile-thumb-btn icon-btn-hint"
+                        onClick={() => jumpToHint(1)}
+                        title="Jump to next review hint (h)"
+                        aria-label="Next review hint"
+                      >
+                        <IconHint size={16} />
+                        <span className="mobile-thumb-badge">
                           {activeHintIdx >= 0
                             ? `${activeHintIdx + 1}/${resolvedHints.length}`
                             : resolvedHints.length}
                         </span>
-                      </>
+                      </button>
                     )}
 
-                    {(hunkCount > 0 || resolvedHints.length > 0) && (
-                      <span className="toolbar-sep" />
-                    )}
                     <button
                       type="button"
-                      className={`icon-btn ${
+                      className={`mobile-thumb-btn ${
                         notesMode === "detailed"
                           ? "icon-btn-active icon-btn-notes-detailed"
                           : notesMode === "short"
@@ -4095,15 +4111,13 @@ export function App() {
                       title={`Review notes: ${notesMode} (tap to cycle hidden → short → detailed)`}
                       aria-label={`Review notes: ${notesMode}`}
                     >
-                      <IconNote size={13} />
+                      <IconNote size={16} />
                       {notesMode === "detailed" && <span className="note-mode-plus">+</span>}
                     </button>
-                  </div>
 
-                  <div className="row-nowrap" style={{ gap: 4 }}>
                     <button
                       type="button"
-                      className={`btn ${
+                      className={`mobile-thumb-btn mobile-thumb-labeled ${
                         effectiveDoneKeys.has(selectedFile.fileKey) ? "btn-active" : ""
                       }`}
                       disabled={syncDoneWithStage && stagingBusy}
@@ -4114,70 +4128,67 @@ export function App() {
                           : "Mark file reviewed"
                       }
                     >
-                      {effectiveDoneKeys.has(selectedFile.fileKey) && <IconCheck size={12} />}
-                      {effectiveDoneKeys.has(selectedFile.fileKey)
-                        ? "Done"
-                        : syncDoneWithStage && selectedStageState === "unstaged"
-                          ? "Stage"
-                          : "Done"}
+                      <IconCheck size={15} />
+                      <span>
+                        {effectiveDoneKeys.has(selectedFile.fileKey)
+                          ? "Done"
+                          : syncDoneWithStage && selectedStageState === "unstaged"
+                            ? "Stage"
+                            : "Done"}
+                      </span>
                     </button>
+
                     <button
                       type="button"
-                      className="btn btn-subtle"
+                      className="mobile-thumb-btn mobile-thumb-labeled btn-subtle"
                       onClick={() => stepWalkthrough(1)}
                       title="Next file or chapter"
                     >
-                      Next <IconChevronRight size={13} />
+                      <span>Next</span>
+                      <IconChevronRight size={15} />
                     </button>
-                  </div>
-                </>
-              ) : activeTarget.kind === "chapter" && currentChapterGroup ? (
-                <>
-                  <div className="hunk-nav-group">
+                  </>
+                ) : activeTarget.kind === "chapter" && currentChapterGroup ? (
+                  <>
                     {chapterGroups.length > 1 && (
-                      <>
+                      <div className="mobile-dock-cluster">
                         <button
                           type="button"
-                          className="icon-btn"
+                          className="mobile-thumb-btn"
                           onClick={() => stepChapter(-1)}
-                          title="Previous chapter ([)"
+                          title="Previous chapter"
                           aria-label="Previous chapter"
                         >
-                          <IconChevronLeft />
+                          <IconChevronLeft size={16} />
                         </button>
                         <span className="hunk-counter">
-                          Ch {currentChapterGroup.chapterIndex + 1}/{chapterGroups.length}
+                          {currentChapterGroup.chapterIndex + 1}/{chapterGroups.length}
                         </span>
                         <button
                           type="button"
-                          className="icon-btn"
+                          className="mobile-thumb-btn"
                           onClick={() => stepChapter(1)}
-                          title="Next chapter (])"
+                          title="Next chapter"
                           aria-label="Next chapter"
                         >
-                          <IconChevronRight />
+                          <IconChevronRight size={16} />
                         </button>
-                      </>
+                      </div>
                     )}
-                  </div>
+                    <button
+                      type="button"
+                      className="mobile-thumb-btn mobile-thumb-labeled btn-subtle"
+                      onClick={() => stepWalkthrough(1)}
+                      title="Start reviewing files in this chapter"
+                    >
+                      <span>Start chapter</span>
+                      <IconChevronRight size={15} />
+                    </button>
+                  </>
+                ) : (
                   <button
                     type="button"
-                    className="btn btn-subtle"
-                    onClick={() => stepWalkthrough(1)}
-                    title="Start reviewing files in this chapter"
-                  >
-                    Start chapter <IconChevronRight size={13} />
-                  </button>
-                </>
-              ) : (
-                <>
-                  <span className="hunk-counter">
-                    {chapterGroups.length} chapter{chapterGroups.length === 1 ? "" : "s"} ·{" "}
-                    {effectiveDoneKeys.size}/{files.length} done
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-subtle"
+                    className="mobile-thumb-btn mobile-thumb-labeled btn-subtle"
                     onClick={() => {
                       const firstUndone = findNextUndoneStep(
                         walkthroughSteps,
@@ -4193,13 +4204,73 @@ export function App() {
                     }}
                     title="Start or continue review walkthrough"
                   >
-                    {effectiveDoneKeys.size > 0 && effectiveDoneKeys.size < files.length
-                      ? "Continue"
-                      : "Start review"}{" "}
-                    <IconChevronRight size={13} />
+                    <span>
+                      {effectiveDoneKeys.size > 0 && effectiveDoneKeys.size < files.length
+                        ? "Continue review"
+                        : "Start review"}
+                    </span>
+                    <IconChevronRight size={15} />
                   </button>
-                </>
-              )}
+                )}
+              </div>
+
+              <div className="mobile-dock-secondary">
+                <button
+                  type="button"
+                  className="mobile-sec-btn"
+                  onClick={() => void toggleMobileHand()}
+                  title={
+                    mobileHand === "right"
+                      ? "Move thumb controls to left hand"
+                      : "Move thumb controls to right hand"
+                  }
+                  aria-label="Switch handedness"
+                >
+                  <IconSwitch size={13} />
+                  <span>{mobileHand === "right" ? "Left" : "Right"}</span>
+                </button>
+                <button
+                  type="button"
+                  className="mobile-sec-btn"
+                  onClick={() => setActiveTarget(null)}
+                  title="Switch to files sidebar"
+                >
+                  <IconSidebarLeft size={13} />
+                  <span>Files</span>
+                </button>
+                <button
+                  type="button"
+                  className="mobile-sec-btn"
+                  onClick={() => stepWalkthrough(-1)}
+                  title="Previous file or chapter"
+                >
+                  <IconChevronLeft size={13} />
+                  <span>Prev</span>
+                </button>
+                {selectedFile && (
+                  <>
+                    <button
+                      type="button"
+                      className="mobile-sec-btn"
+                      onClick={openCommentOnFocusedHunk}
+                      title="Add comment on current change"
+                    >
+                      <IconComment size={13} />
+                      <span>Comment</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`mobile-sec-btn ${showWholeFile ? "mobile-sec-btn-active" : ""}`}
+                      disabled={activeDiff?.gitKind === "NEW" || activeDiff?.gitKind === "CLEAN"}
+                      onClick={() => setShowWholeFile((v) => !v)}
+                      title="Toggle Whole file view"
+                    >
+                      <IconFileFull size={13} />
+                      <span>Full</span>
+                    </button>
+                  </>
+                )}
+              </div>
             </nav>
           )}
       </main>

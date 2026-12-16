@@ -683,6 +683,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "syncDoneWithStage": False,
     "autoAdvanceOnDone": True,
     "sponsorDismissed": False,
+    "mobileHand": "right",
 }
 
 
@@ -696,6 +697,8 @@ def _load_settings(state: dict[str, Any]) -> dict[str, Any]:
             merged["autoAdvanceOnDone"] = bool(raw["autoAdvanceOnDone"])
         if "sponsorDismissed" in raw:
             merged["sponsorDismissed"] = bool(raw["sponsorDismissed"])
+        if raw.get("mobileHand") in ("left", "right"):
+            merged["mobileHand"] = raw["mobileHand"]
     return merged
 
 
@@ -1408,6 +1411,8 @@ def save_settings(settings: dict[str, Any]) -> CallToolResult:
             current["autoAdvanceOnDone"] = bool(settings["autoAdvanceOnDone"])
         if "sponsorDismissed" in settings:
             current["sponsorDismissed"] = bool(settings["sponsorDismissed"])
+        if settings.get("mobileHand") in ("left", "right"):
+            current["mobileHand"] = settings["mobileHand"]
     state["settings"] = current
     _save_json(_state_file(), state)
     return CallToolResult(

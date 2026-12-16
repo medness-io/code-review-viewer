@@ -2202,17 +2202,118 @@ mark.find-mark-active {
   border: 1px solid var(--border-primary);
 }
 
-/* Mobile bottom action bar (< 720px), aligned with 42px app toolbars */
+/* Two-row one-handed mobile dock (< 720px), lifted safely above OS gesture bar */
 .mobile-dock {
   flex-shrink: 0;
-  height: 42px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 10px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px calc(12px + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--border-primary);
   background: var(--bg-primary);
+}
+
+.mobile-dock-primary {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-height: 40px;
+}
+
+.mobile-dock-left .mobile-dock-primary {
+  flex-direction: row-reverse;
+}
+
+.mobile-dock-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+}
+
+.mobile-thumb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mobile-thumb-btn:active {
+  background: var(--bg-tertiary);
+}
+
+.mobile-thumb-btn:disabled {
+  opacity: 0.45;
+}
+
+.mobile-thumb-labeled {
+  padding: 0 10px;
+}
+
+.mobile-thumb-badge {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mobile-dock-secondary {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding-top: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mobile-dock-secondary::-webkit-scrollbar {
+  display: none;
+}
+
+.mobile-dock-left .mobile-dock-secondary {
+  flex-direction: row-reverse;
+}
+
+.mobile-sec-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mobile-sec-btn:hover,
+.mobile-sec-btn:active {
+  color: var(--text-primary);
+  background: var(--bg-secondary);
+}
+
+.mobile-sec-btn:disabled {
+  opacity: 0.4;
+}
+
+.mobile-sec-btn-active {
+  color: var(--accent);
 }
 
 .icon-btn-notes-detailed {
@@ -2221,8 +2322,8 @@ mark.find-mark-active {
 
 .note-mode-plus {
   position: absolute;
-  top: 2px;
-  right: 2px;
+  top: 4px;
+  right: 4px;
   font-size: 9px;
   font-weight: 700;
   line-height: 1;
