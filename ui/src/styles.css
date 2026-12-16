@@ -2316,16 +2316,6 @@ mark.find-mark-active {
   white-space: nowrap;
 }
 
-.sidebar-conv-footer {
-  flex-shrink: 0;
-  padding: 8px 12px;
-  border-top: 1px solid var(--border-primary);
-  background: var(--bg-primary);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
 .mobile-sec-btn:hover,
 .mobile-sec-btn:active {
   color: var(--text-primary);

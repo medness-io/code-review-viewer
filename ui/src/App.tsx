@@ -2934,25 +2934,6 @@ export function App() {
             <div className="empty-state">No files match the current filter.</div>
           )}
         </div>
-          {!canMessage && payload.conversationId && (
-            <div className="sidebar-conv-footer">
-              <button
-                type="button"
-                className="app-footer-link"
-                onClick={async () => {
-                  const ok = await copyTextToClipboard(payload.conversationId ?? "");
-                  showToast(
-                    ok
-                      ? `Copied conversation ID (${payload.conversationId?.slice(0, 8)}…) — paste in sidebar search to open.`
-                      : `Conversation ID: ${payload.conversationId}`
-                  );
-                }}
-                title={`Linked conversation: ${payload.conversationId} (Antigravity MCP Apps cannot jump to chats directly yet — click to copy ID)`}
-              >
-                Chat: {payload.conversationId.slice(0, 8)}… (copy ID)
-              </button>
-            </div>
-          )}
       </aside>
 
       {isDualPane && !sidebarCollapsed && (
