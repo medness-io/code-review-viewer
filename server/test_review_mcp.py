@@ -393,6 +393,19 @@ def test_end_to_end_git_repo_and_security() -> None:
         assert fsc["reviewKey"] != p_key
         assert p_key not in [r["reviewKey"] for r in fsc["recentReviews"]]
 
+        # Refreshing after a new git commit must keep the SAME reviewKey (no duplicate history entries)
+        fresh_key = fsc["reviewKey"]
+        mod.set_file_reviewed(fresh_key, "demo::src/app.ts", True)
+        (repo / "extra.txt").write_text("committed change\n", encoding="utf-8")
+        _git(repo, "add", "extra.txt")
+        _git(repo, "commit", "-m", "advance HEAD")
+        ref_after_commit = mod.refresh_review(fresh_key)
+        rsc = ref_after_commit.structured_content or {}
+        assert rsc["reviewKey"] == fresh_key
+        assert "demo::src/app.ts" in rsc["reviewedKeys"]
+        same_title_count = sum(1 for r in rsc["recentReviews"] if r["title"] == "Fresh Rebuilt Review")
+        assert same_title_count == 1
+
 
 def test_file_uri_to_path() -> None:
     assert mod._file_uri_to_path("file:///Users/alice/my%20repo") == "/Users/alice/my repo"

@@ -66,13 +66,44 @@ MAX_SAVED_REVIEWS = 25
 def _load_reviews_store() -> dict[str, Any]:
     store = _load_json(_reviews_store_file(), {"reviews": {}, "byConversation": {}})
     reviews = store.setdefault("reviews", {})
-    store.setdefault("byConversation", {})
+    by_conv = store.setdefault("byConversation", {})
+    dirty = False
     if not reviews:
         legacy = _load_json(_last_review_file(), {})
         if isinstance(legacy, dict) and legacy.get("reviewKey") and isinstance(legacy.get("rawInput"), dict):
             key = str(legacy["reviewKey"])
             reviews[key] = _make_saved_review_record(legacy, conversation_id=None)
-            _save_json(_reviews_store_file(), store)
+            dirty = True
+
+    if len(reviews) > 1:
+        ordered = sorted(
+            reviews.items(),
+            key=lambda kv: str(kv[1].get("updatedAt", "")),
+            reverse=True,
+        )
+        seen_sigs: set[tuple[Any, ...]] = set()
+        deduped: dict[str, Any] = {}
+        for rk, rec in ordered:
+            repo_sig = tuple(
+                sorted(
+                    (str(r.get("path", "")), str(r.get("baseRef", "HEAD")))
+                    for r in (rec.get("repos") or [])
+                )
+            )
+            sig = (str(rec.get("conversationId") or ""), str(rec.get("title") or ""), repo_sig)
+            if sig in seen_sigs:
+                dirty = True
+                continue
+            seen_sigs.add(sig)
+            deduped[rk] = rec
+        if dirty:
+            store["reviews"] = deduped
+            store["byConversation"] = {
+                c: rk for c, rk in by_conv.items() if rk in deduped
+            }
+
+    if dirty:
+        _save_json(_reviews_store_file(), store)
     return store
 
 
@@ -106,9 +137,12 @@ def _save_review_record(payload: dict[str, Any], conversation_id: str | None = N
     key = str(payload["reviewKey"])
     existing_conv = reviews.get(key, {}).get("conversationId")
     resolved_conv = conversation_id or existing_conv
-    reviews[key] = _make_saved_review_record(payload, conversation_id=resolved_conv)
     if resolved_conv:
+        prev_key = by_conv.get(resolved_conv)
+        if prev_key and prev_key != key:
+            reviews.pop(prev_key, None)
         by_conv[resolved_conv] = key
+    reviews[key] = _make_saved_review_record(payload, conversation_id=resolved_conv)
 
     if len(reviews) > MAX_SAVED_REVIEWS:
         ordered = sorted(reviews.items(), key=lambda kv: str(kv[1].get("updatedAt", "")), reverse=True)
@@ -596,7 +630,7 @@ def _compute_review_key(
     h = hashlib.sha256()
     h.update(f"{conversation_id or ''}|{title}".encode("utf-8"))
     for r in sorted(repos, key=lambda x: x["path"]):
-        h.update(f"|{r['path']}:{r.get('head', '')}:{r.get('baseRef', 'HEAD')}".encode("utf-8"))
+        h.update(f"|{r['path']}:{r.get('baseRef', 'HEAD')}".encode("utf-8"))
     return h.hexdigest()[:16]
 
 
