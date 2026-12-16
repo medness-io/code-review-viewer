@@ -14,7 +14,9 @@ import {
   IconChevronRight,
   IconChevronUp,
   IconClose,
+  IconCollapseAll,
   IconComment,
+  IconExpandAll,
   IconExternal,
   IconFileFull,
   IconKeyboard,
@@ -2261,8 +2263,7 @@ export function App() {
               {canToggleExpandAll && (
                 <button
                   type="button"
-                  className="btn"
-                  style={{ height: 22, padding: "0 7px", fontSize: 11 }}
+                  className="icon-btn"
                   disabled={Boolean(search.trim())}
                   onClick={handleToggleExpandCollapseAll}
                   title={
@@ -2272,8 +2273,9 @@ export function App() {
                         ? `Expand all ${viewMode === "tree" ? "folders" : "chapters"}`
                         : `Collapse all ${viewMode === "tree" ? "folders" : "chapters"}`
                   }
+                  aria-label={isAllCollapsed ? "Expand all" : "Collapse all"}
                 >
-                  {isAllCollapsed ? "Expand all" : "Collapse all"}
+                  {isAllCollapsed ? <IconExpandAll size={14} /> : <IconCollapseAll size={14} />}
                 </button>
               )}
               {!syncDoneWithStage && stageableReviewed.length > 0 && (
