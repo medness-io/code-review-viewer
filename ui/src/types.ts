@@ -112,6 +112,7 @@ export interface ReviewPayload {
   empty?: boolean;
   error?: string;
   reviewKey?: string;
+  conversationId?: string | null;
   title?: string;
   summary?: string;
   updatedAt?: string;

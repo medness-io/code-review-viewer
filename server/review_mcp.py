@@ -969,6 +969,10 @@ def _strip_raw_input(payload: dict[str, Any]) -> dict[str, Any]:
     public = {k: v for k, v in payload.items() if k != "rawInput"}
     recent = _list_recent_reviews()
     state = _load_json(_state_file(), {"reviewed": {}, "comments": {}, "settings": {}})
+    store = _load_reviews_store()
+    rec = store.get("reviews", {}).get(str(payload.get("reviewKey") or ""), {})
+    if isinstance(rec, dict) and rec.get("conversationId"):
+        public["conversationId"] = rec["conversationId"]
     public["recentReviews"] = recent
     public["usageStats"] = _load_usage_stats(state, len(recent))
     return public
@@ -1418,6 +1422,26 @@ def save_settings(settings: dict[str, Any]) -> CallToolResult:
     return CallToolResult(
         content=[TextContent(type="text", text=f"Saved settings: {json.dumps(current)}")],
         structuredContent={"settings": current},
+    )
+
+
+@mcp.tool(
+    name="get_review_state",
+    meta={"ui": {"visibility": ["app"]}},
+)
+def get_review_state(review_key: str) -> CallToolResult:
+    """Fast read of persisted reviewedKeys and pendingComments from disk (syncs Global <-> Local views)."""
+    key = review_key.strip()
+    state = _load_json(_state_file(), {"reviewed": {}, "comments": {}, "settings": {}})
+    reviewed_list = list(state.get("reviewed", {}).get(key, []))
+    pending_comments = list(state.get("comments", {}).get(key, []))
+    return CallToolResult(
+        content=[TextContent(type="text", text=f"Synced state for {key}")],
+        structuredContent={
+            "reviewKey": key,
+            "reviewedKeys": reviewed_list,
+            "pendingComments": pending_comments,
+        },
     )
 
 

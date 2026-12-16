@@ -380,6 +380,44 @@ export function App() {
           ? "split"
           : "unified";
 
+  useEffect(() => {
+    const reviewKey = payload?.reviewKey;
+    if (!reviewKey) return;
+    const syncState = async () => {
+      const app = appRef.current;
+      if (!app) return;
+      try {
+        const res = await app.callServerTool({
+          name: "get_review_state",
+          arguments: { review_key: reviewKey },
+        });
+        const sc = res?.structuredContent as
+          | { reviewedKeys?: string[]; pendingComments?: PendingComment[] }
+          | undefined;
+        if (sc?.reviewedKeys) {
+          setReviewedKeys(new Set(sc.reviewedKeys));
+        }
+        if (Array.isArray(sc?.pendingComments)) {
+          setPendingComments(sc.pendingComments);
+        }
+      } catch {
+        // Ignore transient sync errors on focus.
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void syncState();
+      }
+    };
+    const onFocus = () => void syncState();
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [payload?.reviewKey]);
+
   const loadDiffForFile = useCallback(
     async (file: ReviewFileItem, scope: DiffScope, force = false) => {
       const cacheKey = `${file.fileKey}::${scope}`;
@@ -2896,6 +2934,25 @@ export function App() {
             <div className="empty-state">No files match the current filter.</div>
           )}
         </div>
+          {!canMessage && payload.conversationId && (
+            <div className="sidebar-conv-footer">
+              <button
+                type="button"
+                className="app-footer-link"
+                onClick={async () => {
+                  const ok = await copyTextToClipboard(payload.conversationId ?? "");
+                  showToast(
+                    ok
+                      ? `Copied conversation ID (${payload.conversationId?.slice(0, 8)}…) — paste in sidebar search to open.`
+                      : `Conversation ID: ${payload.conversationId}`
+                  );
+                }}
+                title={`Linked conversation: ${payload.conversationId} (Antigravity MCP Apps cannot jump to chats directly yet — click to copy ID)`}
+              >
+                Chat: {payload.conversationId.slice(0, 8)}… (copy ID)
+              </button>
+            </div>
+          )}
       </aside>
 
       {isDualPane && !sidebarCollapsed && (
@@ -4050,7 +4107,7 @@ export function App() {
                           }
                           aria-label="Previous change"
                         >
-                          <IconChevronUp size={16} />
+                          <IconChevronUp size={19} />
                         </button>
                         <span className="hunk-counter">
                           {mechanicalCount > 0 && relevantHunkIndices.length > 0
@@ -4072,7 +4129,7 @@ export function App() {
                           }
                           aria-label="Next change"
                         >
-                          <IconChevronDown size={16} />
+                          <IconChevronDown size={19} />
                         </button>
                       </div>
                     )}
@@ -4085,7 +4142,7 @@ export function App() {
                         title="Jump to next review hint (h)"
                         aria-label="Next review hint"
                       >
-                        <IconHint size={16} />
+                        <IconHint size={19} />
                         <span className="mobile-thumb-badge">
                           {activeHintIdx >= 0
                             ? `${activeHintIdx + 1}/${resolvedHints.length}`
@@ -4111,7 +4168,7 @@ export function App() {
                       title={`Review notes: ${notesMode} (tap to cycle hidden → short → detailed)`}
                       aria-label={`Review notes: ${notesMode}`}
                     >
-                      <IconNote size={16} />
+                      <IconNote size={19} />
                       {notesMode === "detailed" && <span className="note-mode-plus">+</span>}
                     </button>
 
@@ -4128,7 +4185,7 @@ export function App() {
                           : "Mark file reviewed"
                       }
                     >
-                      <IconCheck size={15} />
+                      <IconCheck size={17} />
                       <span>
                         {effectiveDoneKeys.has(selectedFile.fileKey)
                           ? "Done"
@@ -4145,7 +4202,7 @@ export function App() {
                       title="Next file or chapter"
                     >
                       <span>Next</span>
-                      <IconChevronRight size={15} />
+                      <IconChevronRight size={17} />
                     </button>
                   </>
                 ) : activeTarget.kind === "chapter" && currentChapterGroup ? (
