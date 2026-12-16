@@ -278,14 +278,31 @@ def test_end_to_end_git_repo_and_security() -> None:
                     "id": "ch1",
                     "title": "1. Wiring",
                     "files": [
-                        {"repo": "demo", "path": "src/app.ts", "role": "plumbing", "note": "First note"},
+                        {
+                            "repo": "demo",
+                            "path": "src/app.ts",
+                            "role": "plumbing",
+                            "note": "First note",
+                            "hints": [
+                                {"line": 1, "kind": "focus", "match": "const a", "text": "Check initial value"},
+                                {"line": 0, "kind": "focus", "text": "Invalid line ignored"},
+                            ],
+                        },
                     ],
                 },
                 {
                     "id": "ch2",
                     "title": "2. Core Logic",
                     "files": [
-                        {"repo": "demo", "path": "src/app.ts", "role": "core", "note": "Second note"},
+                        {
+                            "repo": "demo",
+                            "path": "src/app.ts",
+                            "role": "core",
+                            "note": "Second note",
+                            "hints": [
+                                {"line": 3, "endLine": 3, "kind": "boilerplate", "text": "Boilerplate export"},
+                            ],
+                        },
                         {"repo": "demo", "path": "src/new.ts", "role": "core", "note": "Helper"},
                     ],
                 },
@@ -296,6 +313,9 @@ def test_end_to_end_git_repo_and_security() -> None:
         app_entry = next(f for f in dup_payload["files"] if f["path"] == "src/app.ts")
         assert app_entry["role"] == "core"
         assert "First note" in app_entry["note"] and "[2. Core Logic] Second note" in app_entry["note"]
+        assert len(app_entry["hints"]) == 2
+        assert app_entry["hints"][0]["kind"] == "focus" and app_entry["hints"][0]["match"] == "const a"
+        assert app_entry["hints"][1]["kind"] == "skip" and "endLine" not in app_entry["hints"][1]
 
 
 def test_file_uri_to_path() -> None:

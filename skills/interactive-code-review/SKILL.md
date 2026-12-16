@@ -53,6 +53,12 @@ For every file in `chapter.files`, provide:
 - `note`:
   - For `"core"` files: 2–3 concrete sentences on *what* changed and *which* invariants/edge cases to check.
   - For `"plumbing"` / `"test"` / `"infra"` files: 1 crisp sentence stating purpose or test coverage.
+- `hints` *(optional, keep strictly sparse)*:
+  - Emit **0 hints** on small or obvious files. Only emit **1–4 high-signal inline hints** on long or complex files:
+    - `{ "line": 142, "endLine": 158, "match": "verifyPreviewToken", "kind": "focus" | "skip", "text": "..." }`
+    - `"focus"` = subtle invariant, concurrency/security edge case, or non-obvious logic worth inspecting closely.
+    - `"skip"` = long repetitive boilerplate, generated code, or purely mechanical block safe to skim (automatically excluded from **Next/Prev Relevant** hunk navigation).
+    - Always include a short unique `match` substring from the target line when possible so the viewer anchors cleanly even if line numbers shift slightly.
 
 ### 3. Launch the Code Review Viewer MCP App
 Call the MCP tool `open_review_guide` on server `code-review-viewer_code_review_viewer` (using `call_mcp_tool`):
@@ -75,7 +81,15 @@ Call the MCP tool `open_review_guide` on server `code-review-viewer_code_review_
       "beforeAfter": "...",
       "edgeCases": "...",
       "files": [
-        { "repo": "webapp", "path": "src/example.ts", "role": "core", "note": "..." }
+        {
+          "repo": "webapp",
+          "path": "src/example.ts",
+          "role": "core",
+          "note": "...",
+          "hints": [
+            { "line": 42, "match": "verifyToken", "kind": "focus", "text": "Timing-safe check; verify legacy tokens intentionally 404." }
+          ]
+        }
       ]
     }
   ]

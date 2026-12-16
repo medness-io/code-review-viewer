@@ -611,6 +611,42 @@ def _normalize_role(role: str | None, path: str) -> str:
     return "plumbing"
 
 
+def _normalize_hints(raw_hints: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_hints, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw_hints:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text") or "").strip()
+        if not text:
+            continue
+        try:
+            line = int(item.get("line"))
+        except (TypeError, ValueError):
+            continue
+        if line < 1:
+            continue
+        end_line: int | None = None
+        if item.get("endLine") is not None:
+            try:
+                parsed_end = int(item.get("endLine"))
+                if parsed_end >= line:
+                    end_line = parsed_end
+            except (TypeError, ValueError):
+                end_line = None
+        raw_kind = str(item.get("kind") or "focus").strip().lower()
+        kind = "skip" if raw_kind in ("skip", "ignore", "boilerplate", "irrelevant") else "focus"
+        hint: dict[str, Any] = {"line": line, "kind": kind, "text": text}
+        if end_line is not None and end_line > line:
+            hint["endLine"] = end_line
+        match_str = str(item.get("match") or "").strip()
+        if match_str:
+            hint["match"] = match_str[:120]
+        out.append(hint)
+    return out
+
+
 DEFAULT_SETTINGS: dict[str, Any] = {
     "syncDoneWithStage": False,
     "autoAdvanceOnDone": True,
@@ -688,12 +724,14 @@ def _build_review_payload(
         rel_path: str,
         role: str | None,
         note: str,
+        raw_hints: Any = None,
     ) -> int | None:
         repo_root = Path(repo_entry["path"])
         rel_norm, target = _safe_file_path(repo_root, rel_path)
         file_key = f"{repo_entry['id']}::{rel_norm}"
         clean_note = note.strip()
         norm_role = _normalize_role(role, rel_norm)
+        norm_hints = _normalize_hints(raw_hints)
 
         if file_key in file_index_by_key:
             existing = files_flat[file_index_by_key[file_key]]
@@ -706,6 +744,13 @@ def _build_review_payload(
                     if existing["note"]
                     else f"{prefix}{clean_note}"
                 )
+            if norm_hints:
+                existing_hints = existing.setdefault("hints", [])
+                seen_h = {(h["line"], h["text"]) for h in existing_hints}
+                for h in norm_hints:
+                    if (h["line"], h["text"]) not in seen_h:
+                        existing_hints.append(h)
+                        seen_h.add((h["line"], h["text"]))
             return None
 
         st = status_by_repo.get(repo_entry["id"], {}).get(rel_norm)
@@ -718,29 +763,30 @@ def _build_review_payload(
         idx = len(files_flat)
         file_index_by_key[file_key] = idx
         display_name = rel_norm[4:] if rel_norm.startswith("src/") else rel_norm
-        files_flat.append(
-            {
-                "idx": idx,
-                "fileKey": file_key,
-                "chapterId": chapter_id,
-                "chapterTitle": chapter_title,
-                "repoId": repo_entry["id"],
-                "repoName": repo_entry["name"],
-                "repoPath": repo_entry["path"],
-                "baseRef": repo_entry["baseRef"],
-                "path": rel_norm,
-                "displayName": display_name,
-                "basename": Path(rel_norm).name,
-                "absPath": str(target),
-                "role": norm_role,
-                "gitKind": git_kind,
-                "stageState": stage_state,
-                "added": added,
-                "deleted": deleted,
-                "isBinary": is_binary,
-                "note": clean_note,
-            }
-        )
+        file_entry: dict[str, Any] = {
+            "idx": idx,
+            "fileKey": file_key,
+            "chapterId": chapter_id,
+            "chapterTitle": chapter_title,
+            "repoId": repo_entry["id"],
+            "repoName": repo_entry["name"],
+            "repoPath": repo_entry["path"],
+            "baseRef": repo_entry["baseRef"],
+            "path": rel_norm,
+            "displayName": display_name,
+            "basename": Path(rel_norm).name,
+            "absPath": str(target),
+            "role": norm_role,
+            "gitKind": git_kind,
+            "stageState": stage_state,
+            "added": added,
+            "deleted": deleted,
+            "isBinary": is_binary,
+            "note": clean_note,
+        }
+        if norm_hints:
+            file_entry["hints"] = norm_hints
+        files_flat.append(file_entry)
         return idx
 
     for ch_idx, raw_ch in enumerate(chapters_in or []):
@@ -765,6 +811,7 @@ def _build_review_payload(
                 rel_path=rel_path,
                 role=rf.get("role"),
                 note=str(rf.get("note") or ""),
+                raw_hints=rf.get("hints"),
             )
             if f_idx is not None:
                 ch_file_indices.append(f_idx)

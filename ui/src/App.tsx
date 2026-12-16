@@ -19,6 +19,7 @@ import {
   IconExpandAll,
   IconExternal,
   IconFileFull,
+  IconHint,
   IconKeyboard,
   IconPlus,
   IconRefresh,
@@ -33,6 +34,7 @@ import { SubmitReviewModal } from "./components/SubmitReviewModal";
 import { formatBatchReviewMessage, formatSingleComment } from "./comments";
 import { buildSplitPairs, buildVisibleSegments } from "./diff";
 import { applyFindMarksToHtml, findDiffMatches } from "./find";
+import { resolveFileHints, type ResolvedHint } from "./hints";
 import { classifyFileHunks } from "./hunks";
 import { buildHighlightedDiffRows, detectLanguage } from "./syntax";
 import { buildFileTree, type TreeNode } from "./tree";
@@ -86,7 +88,9 @@ const SHORTCUT_ITEMS: Array<{ keys: string[]; label: string }> = [
   { keys: ["o"], label: "Jump to current chapter overview" },
   { keys: ["g"], label: "Go to next undone (unreviewed) file" },
   { keys: ["n", "p"], label: "Next / previous change (hunk) in file" },
-  { keys: ["Shift", "N / P"], label: "Next / previous relevant change (skips renames, imports, fmt)" },
+  { keys: ["Shift", "N / P"], label: "Next / previous relevant change (skips renames, imports, fmt, skip hints)" },
+  { keys: ["h", "Shift+H"], label: "Next / previous inline review hint (syncs hunk cursor)" },
+  { keys: ["i"], label: "Toggle inline review hints open / closed" },
   { keys: ["Cmd/Ctrl", "F"], label: "Find in current file diff (Enter / Shift+Enter for next / prev)" },
   { keys: ["↑", "↓"], label: "Scroll diff or overview (PgUp / PgDn for page)" },
   { keys: ["←", "→"], label: "Horizontal scroll (when Wrap is Off)" },
@@ -185,6 +189,8 @@ export function App() {
   const [controlsCollapsed, setControlsCollapsed] = useState<boolean>(false);
   const [notesCollapsed, setNotesCollapsed] = useState<boolean>(false);
   const [activeHunkIdx, setActiveHunkIdx] = useState<number>(-1);
+  const [activeHintIdx, setActiveHintIdx] = useState<number>(-1);
+  const [hintsExpanded, setHintsExpanded] = useState<boolean>(false);
   const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
   const [findOpen, setFindOpen] = useState<boolean>(false);
   const [findQuery, setFindQuery] = useState<string>("");
@@ -479,6 +485,7 @@ export function App() {
   const navigateToTarget = useCallback((target: ActiveViewTarget | null) => {
     setActiveTarget(target);
     setActiveHunkIdx(-1);
+    setActiveHintIdx(-1);
     setCommentTarget(null);
     setEditingCommentId(null);
     setCommentDraft("");
@@ -1299,6 +1306,21 @@ export function App() {
     }
   }, [activeTarget]);
 
+  const resolvedHints = useMemo(() => {
+    if (!activeDiff || activeDiff.isBinary || !selectedFile?.hints?.length) return [];
+    return resolveFileHints(activeDiff.rows, selectedFile.hints);
+  }, [activeDiff, selectedFile?.hints]);
+
+  const hintsByRowMap = useMemo(() => {
+    const map = new Map<number, ResolvedHint[]>();
+    for (const h of resolvedHints) {
+      const list = map.get(h.rowIdx) ?? [];
+      list.push(h);
+      map.set(h.rowIdx, list);
+    }
+    return map;
+  }, [resolvedHints]);
+
   const {
     hunks,
     hunkStartMap,
@@ -1317,8 +1339,8 @@ export function App() {
         mechanicalCount: 0,
       };
     }
-    return classifyFileHunks(activeDiff.rows, selectedFile?.path ?? "");
-  }, [activeDiff, selectedFile?.path]);
+    return classifyFileHunks(activeDiff.rows, selectedFile?.path ?? "", resolvedHints);
+  }, [activeDiff, resolvedHints, selectedFile?.path]);
   const hunkCount = hunks.length;
 
   const findMatches = useMemo(() => {
@@ -1376,6 +1398,7 @@ export function App() {
 
   const scrollToHunkIdx = useCallback((nextIdx: number) => {
     setActiveHunkIdx(nextIdx);
+    setActiveHintIdx(-1);
     const container = diffScrollRef.current;
     if (!container) return;
     const targetRow = container.querySelector<HTMLElement>(`tr[data-hunk-idx="${nextIdx}"]`);
@@ -1383,6 +1406,74 @@ export function App() {
       targetRow.scrollIntoView({ block: "center", behavior: "smooth" });
     }
   }, []);
+
+  const focusHint = useCallback(
+    (nextIdx: number) => {
+      if (resolvedHints.length === 0) return;
+      const wrapped =
+        ((nextIdx % resolvedHints.length) + resolvedHints.length) % resolvedHints.length;
+      const hint = resolvedHints[wrapped];
+      setActiveHintIdx(wrapped);
+
+      const containingHunk =
+        rowToHunkMap.get(hint.rowIdx) ??
+        hunks.find((hk) => hint.rowIdx < hk.endRow && hint.endRowIdx >= hk.startRow);
+      if (containingHunk) {
+        setActiveHunkIdx(containingHunk.idx);
+      }
+
+      const containingGap = activeSegments.find(
+        (seg) => seg.kind === "gap" && hint.rowIdx >= seg.start && hint.rowIdx < seg.end
+      );
+      if (containingGap && containingGap.kind === "gap") {
+        setExpandedGapKeys((prev) => new Set(prev).add(containingGap.gapKey));
+      }
+
+      requestAnimationFrame(() => {
+        const container = diffScrollRef.current;
+        if (!container) return;
+        const rowEl =
+          container.querySelector<HTMLElement>(`tr[data-hint-callout="${wrapped}"]`) ??
+          container.querySelector<HTMLElement>(`tr[data-find-rows~="${hint.rowIdx}"]`);
+        if (rowEl) {
+          rowEl.scrollIntoView({ block: "center", behavior: "smooth" });
+        }
+      });
+    },
+    [activeSegments, hunks, resolvedHints, rowToHunkMap]
+  );
+
+  const jumpToHint = useCallback(
+    (delta: 1 | -1) => {
+      if (resolvedHints.length === 0) {
+        showToast("No inline review hints in this file.");
+        return;
+      }
+      if (activeHintIdx >= 0) {
+        focusHint(activeHintIdx + delta);
+        return;
+      }
+      if (activeHunkIdx >= 0 && hunks[activeHunkIdx]) {
+        const curHunk = hunks[activeHunkIdx];
+        if (delta > 0) {
+          const fromHunk = resolvedHints.findIndex((h) => h.rowIdx >= curHunk.startRow);
+          focusHint(fromHunk >= 0 ? fromHunk : 0);
+        } else {
+          let fromHunk = -1;
+          for (let i = resolvedHints.length - 1; i >= 0; i--) {
+            if (resolvedHints[i].rowIdx <= curHunk.endRow) {
+              fromHunk = i;
+              break;
+            }
+          }
+          focusHint(fromHunk >= 0 ? fromHunk : resolvedHints.length - 1);
+        }
+        return;
+      }
+      focusHint(delta > 0 ? 0 : resolvedHints.length - 1);
+    },
+    [activeHintIdx, activeHunkIdx, focusHint, hunks, resolvedHints, showToast]
+  );
 
   const jumpToHunk = useCallback(
     (delta: 1 | -1) => {
@@ -1591,6 +1682,11 @@ export function App() {
         jumpToRelevantHunk(-1);
         return;
       }
+      if (e.shiftKey && e.key === "H") {
+        e.preventDefault();
+        jumpToHint(-1);
+        return;
+      }
       if (e.key === "]") {
         e.preventDefault();
         stepChapter(1);
@@ -1621,6 +1717,19 @@ export function App() {
       } else if (key === "p") {
         e.preventDefault();
         jumpToHunk(-1);
+      } else if (key === "h") {
+        e.preventDefault();
+        jumpToHint(1);
+      } else if (key === "i" && selectedFile) {
+        e.preventDefault();
+        if (resolvedHints.length === 0) {
+          showToast("No inline review hints in this file.");
+        } else {
+          setHintsExpanded((v) => {
+            if (v) setActiveHintIdx(-1);
+            return !v;
+          });
+        }
       } else if (key === "d" && selectedFile) {
         e.preventDefault();
         void toggleReviewed(selectedFile);
@@ -1679,16 +1788,19 @@ export function App() {
     handleToggleStageSelected,
     isDualPane,
     jumpToCurrentOverview,
+    jumpToHint,
     jumpToHunk,
     jumpToRelevantHunk,
     jumpToNextUndone,
     navigateToTarget,
     openCommentOnFocusedHunk,
     payload,
+    resolvedHints.length,
     selectedFile,
     settingsOpen,
     shortcutsOpen,
     showLauncher,
+    showToast,
     sidebarCollapsed,
     stepChapter,
     stepWalkthrough,
@@ -1928,6 +2040,15 @@ export function App() {
               className="row-wrap"
               style={{ flexShrink: 0, fontSize: 11, gap: 3, flexWrap: "nowrap" }}
             >
+              {(f.hints?.length ?? 0) > 0 && (
+                <span
+                  className="badge badge-hint"
+                  title={`${f.hints?.length} inline review hint${f.hints?.length === 1 ? "" : "s"}`}
+                >
+                  <IconHint size={10} />
+                  {f.hints?.length}
+                </span>
+              )}
               {cCount > 0 && (
                 <span className="badge badge-comment">
                   <IconComment size={10} />
@@ -1951,6 +2072,67 @@ export function App() {
         </div>
       );
     });
+
+  const renderInlineHintRows = (
+    hints: ResolvedHint[],
+    colSpan: number
+  ): React.ReactNode =>
+    hints
+      .filter((h) => hintsExpanded || activeHintIdx === h.hintIdx)
+      .map((h) => {
+        const isActive = activeHintIdx === h.hintIdx;
+        return (
+          <tr
+            key={`hint-${h.hintIdx}`}
+            data-hint-callout={h.hintIdx}
+            className={`hint-callout-row ${h.kind === "skip" ? "hint-callout-row-skip" : ""} ${
+              isActive ? "hint-callout-row-active" : ""
+            }`}
+          >
+            <td colSpan={colSpan}>
+              <div className="hint-callout-body">
+                <div className="hint-callout-main">
+                  <span
+                    className={`hint-callout-badge ${
+                      h.kind === "skip" ? "hint-callout-badge-skip" : ""
+                    }`}
+                  >
+                    {h.kind === "skip" ? "Skip" : "Focus"}
+                  </span>
+                  <span>{h.text}</span>
+                </div>
+                <div className="row-nowrap" style={{ flexShrink: 0, gap: 2 }}>
+                  {resolvedHints.length > 1 && (
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ height: 22, padding: "0 7px", fontSize: 11 }}
+                      onClick={() => jumpToHint(1)}
+                      title="Next hint (h)"
+                    >
+                      Next (h)
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => {
+                      if (hintsExpanded) {
+                        setHintsExpanded(false);
+                      }
+                      setActiveHintIdx(-1);
+                    }}
+                    title="Hide hints (i)"
+                    aria-label="Hide hint"
+                  >
+                    <IconClose size={11} />
+                  </button>
+                </div>
+              </div>
+            </td>
+          </tr>
+        );
+      });
 
   const renderInlinePendingComments = (
     comments: PendingComment[],
@@ -2422,6 +2604,15 @@ export function App() {
                           className="row-nowrap"
                           style={{ flexShrink: 0, fontSize: 11.5, gap: 4 }}
                         >
+                          {(f.hints?.length ?? 0) > 0 && (
+                            <span
+                              className="badge badge-hint"
+                              title={`${f.hints?.length} inline review hint${f.hints?.length === 1 ? "" : "s"}`}
+                            >
+                              <IconHint size={10} />
+                              {f.hints?.length}
+                            </span>
+                          )}
                           {cCount > 0 && (
                             <span className="badge badge-comment">
                               <IconComment size={10} />
@@ -2949,6 +3140,53 @@ export function App() {
                         <span className="toolbar-sep" />
                       </>
                     )}
+                    {resolvedHints.length > 0 && (
+                      <>
+                        <div className="hint-nav-group">
+                          <button
+                            type="button"
+                            className={`icon-btn icon-btn-hint ${hintsExpanded ? "icon-btn-active" : ""}`}
+                            onClick={() =>
+                              setHintsExpanded((v) => {
+                                if (v) setActiveHintIdx(-1);
+                                return !v;
+                              })
+                            }
+                            title={`Toggle inline review hints (i) · ${resolvedHints.length} in file`}
+                            aria-label="Toggle inline hints"
+                          >
+                            <IconHint size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn-hint"
+                            onClick={() => jumpToHint(-1)}
+                            title="Previous hint (Shift+H)"
+                            aria-label="Previous hint"
+                          >
+                            <IconChevronUp />
+                          </button>
+                          <span
+                            className="hint-counter"
+                            title="Inline review hints (Shift+H / h · i to toggle all)"
+                          >
+                            {activeHintIdx >= 0
+                              ? `${activeHintIdx + 1}/${resolvedHints.length}`
+                              : `${resolvedHints.length}`}
+                          </span>
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn-hint"
+                            onClick={() => jumpToHint(1)}
+                            title="Next hint (h)"
+                            aria-label="Next hint"
+                          >
+                            <IconChevronDown />
+                          </button>
+                        </div>
+                        <span className="toolbar-sep" />
+                      </>
+                    )}
                     <button
                       type="button"
                       className={`btn ${showWholeFile ? "btn-active" : ""}`}
@@ -3349,6 +3587,14 @@ export function App() {
                               (c.side === "new" && r && r[2] === c.line)
                           );
 
+                          const rowHints = [
+                            ...(lRowIdx >= 0 ? (hintsByRowMap.get(lRowIdx) ?? []) : []),
+                            ...(rRowIdx >= 0 && rRowIdx !== lRowIdx
+                              ? (hintsByRowMap.get(rRowIdx) ?? [])
+                              : []),
+                          ];
+                          const primaryHint = rowHints[0];
+
                           return (
                             <React.Fragment key={`${sIdx}-${pIdx}`}>
                               <tr
@@ -3394,16 +3640,37 @@ export function App() {
                                   }`}
                                 >
                                   {r && <span dangerouslySetInnerHTML={{ __html: rHtml }} />}
-                                  {hunkIdx !== undefined && isMech && rowHunk && (
-                                    <span
-                                      className={`hunk-tag hunk-tag-${rowHunk.category}`}
-                                      title={rowHunk.detail ?? rowHunk.label}
+                                  {primaryHint ? (
+                                    <button
+                                      type="button"
+                                      className={`hint-pill-btn ${
+                                        primaryHint.kind === "skip" ? "hint-pill-skip" : ""
+                                      }`}
+                                      onClick={() =>
+                                        activeHintIdx === primaryHint.hintIdx && !hintsExpanded
+                                          ? setActiveHintIdx(-1)
+                                          : focusHint(primaryHint.hintIdx)
+                                      }
+                                      title={`${primaryHint.kind === "skip" ? "Skip" : "Focus"} hint (i / h): ${primaryHint.text}`}
                                     >
-                                      {rowHunk.label}
-                                    </span>
+                                      <IconHint size={10} />
+                                      {primaryHint.kind === "skip" ? "skip" : "hint"}
+                                    </button>
+                                  ) : (
+                                    hunkIdx !== undefined &&
+                                    isMech &&
+                                    rowHunk && (
+                                      <span
+                                        className={`hunk-tag hunk-tag-${rowHunk.category}`}
+                                        title={rowHunk.detail ?? rowHunk.label}
+                                      >
+                                        {rowHunk.label}
+                                      </span>
+                                    )
                                   )}
                                 </td>
                               </tr>
+                              {rowHints.length > 0 && renderInlineHintRows(rowHints, 4)}
                               {rowPending.length > 0 &&
                                 renderInlinePendingComments(rowPending, 4)}
                               {isCommentOpen && renderCommentComposerRow(4)}
@@ -3480,6 +3747,9 @@ export function App() {
                               (c.side === "new" && newN === c.line)
                           );
 
+                          const rowHints = hintsByRowMap.get(absIdx) ?? [];
+                          const primaryHint = rowHints[0];
+
                           return (
                             <React.Fragment key={`${sIdx}-${rIdx}`}>
                               <tr
@@ -3516,16 +3786,37 @@ export function App() {
                                 <td className={`diff-code ${wrapCls}`}>
                                   <span className={`diff-sign ${signCls}`}>{sign}</span>
                                   <span dangerouslySetInnerHTML={{ __html: rowHtml }} />
-                                  {hunkIdx !== undefined && isMech && rowHunk && (
-                                    <span
-                                      className={`hunk-tag hunk-tag-${rowHunk.category}`}
-                                      title={rowHunk.detail ?? rowHunk.label}
+                                  {primaryHint ? (
+                                    <button
+                                      type="button"
+                                      className={`hint-pill-btn ${
+                                        primaryHint.kind === "skip" ? "hint-pill-skip" : ""
+                                      }`}
+                                      onClick={() =>
+                                        activeHintIdx === primaryHint.hintIdx && !hintsExpanded
+                                          ? setActiveHintIdx(-1)
+                                          : focusHint(primaryHint.hintIdx)
+                                      }
+                                      title={`${primaryHint.kind === "skip" ? "Skip" : "Focus"} hint (i / h): ${primaryHint.text}`}
                                     >
-                                      {rowHunk.label}
-                                    </span>
+                                      <IconHint size={10} />
+                                      {primaryHint.kind === "skip" ? "skip" : "hint"}
+                                    </button>
+                                  ) : (
+                                    hunkIdx !== undefined &&
+                                    isMech &&
+                                    rowHunk && (
+                                      <span
+                                        className={`hunk-tag hunk-tag-${rowHunk.category}`}
+                                        title={rowHunk.detail ?? rowHunk.label}
+                                      >
+                                        {rowHunk.label}
+                                      </span>
+                                    )
                                   )}
                                 </td>
                               </tr>
+                              {rowHints.length > 0 && renderInlineHintRows(rowHints, 3)}
                               {rowPending.length > 0 &&
                                 renderInlinePendingComments(rowPending, 3)}
                               {isCommentOpen && renderCommentComposerRow(3)}

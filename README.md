@@ -87,7 +87,9 @@ You can also open **Code Review Viewer** directly from Antigravity's side pane *
 | `o` | Jump to current chapter overview |
 | `g` | Go to next undone (unreviewed) file |
 | `n` / `p` | Next / previous change (hunk) in file |
-| `Shift+N` / `Shift+P` | Next / previous relevant change (skips renames, imports, comments, fmt) |
+| `Shift+N` / `Shift+P` | Next / previous relevant change (skips renames, imports, comments, fmt, `skip` hints) |
+| `h` / `Shift+H` | Next / previous inline review hint (syncs hunk cursor) |
+| `i` | Toggle inline review hint callouts open / closed |
 | `Cmd/Ctrl+F` | Find in current file diff (`Enter` / `Shift+Enter` for next / prev) |
 | `↑` / `↓` | Scroll diff or overview (`PgUp` / `PgDn` for page) |
 | `←` / `→` | Horizontal scroll (when Wrap is Off) |

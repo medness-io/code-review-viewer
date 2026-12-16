@@ -2,6 +2,15 @@ export type FileRole = "core" | "plumbing" | "test" | "infra";
 export type GitKind = "MOD" | "NEW" | "DEL" | "CLEAN";
 export type StageState = "unstaged" | "staged" | "partial" | "clean";
 export type DiffScope = "head" | "unstaged" | "staged";
+export type HintKind = "focus" | "skip";
+
+export interface ReviewHint {
+  line: number;
+  endLine?: number;
+  kind: HintKind;
+  match?: string;
+  text: string;
+}
 
 export interface RepoSummary {
   id: string;
@@ -32,6 +41,7 @@ export interface ReviewFileItem {
   deleted: number;
   isBinary: boolean;
   note: string;
+  hints?: ReviewHint[];
 }
 
 export interface ReviewChapter {

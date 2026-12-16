@@ -149,3 +149,10 @@ export const IconCollapseAll = ({ size = 14, className }: IconProps) => (
     <path d="M5 12.5 8 9.5l3 3" />
   </svg>
 );
+
+export const IconHint = ({ size = 13, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M8 2.2a3.8 3.8 0 0 0-2.1 6.95c.4.28.6.7.6 1.15v.45h3v-.45c0-.45.2-.87.6-1.15A3.8 3.8 0 0 0 8 2.2Z" />
+    <path d="M6.5 12.75h3" />
+  </svg>
+);

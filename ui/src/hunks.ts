@@ -1,6 +1,7 @@
+import type { ResolvedHint } from "./hints";
 import type { DiffRow } from "./types";
 
-export type HunkCategory = "relevant" | "rename" | "import" | "comment" | "fmt";
+export type HunkCategory = "relevant" | "rename" | "import" | "comment" | "fmt" | "skip";
 
 export interface HunkInfo {
   idx: number;
@@ -121,6 +122,7 @@ const CATEGORY_LABELS: Record<HunkCategory, string> = {
   import: "import",
   comment: "comment",
   fmt: "fmt",
+  skip: "skip",
 };
 
 function isIndentSensitive(filePath: string): boolean {
@@ -224,7 +226,11 @@ function matchConfirmedRenameHunk(hunk: RawHunk, confirmed: Map<string, string>)
   return Array.from(matchedPairs).slice(0, 2).join(", ");
 }
 
-export function classifyFileHunks(rows: DiffRow[], filePath: string): HunkAnalysis {
+export function classifyFileHunks(
+  rows: DiffRow[],
+  filePath: string,
+  resolvedHints: readonly ResolvedHint[] = []
+): HunkAnalysis {
   const rawHunks: RawHunk[] = [];
   let i = 0;
   while (i < rows.length) {
@@ -276,6 +282,16 @@ export function classifyFileHunks(rows: DiffRow[], filePath: string): HunkAnalys
       if (renameDetail) {
         category = "rename";
         detail = `Rename: ${renameDetail}`;
+      } else if (resolvedHints.length > 0) {
+        const overlapping = resolvedHints.filter(
+          (h) => h.rowIdx < raw.endRow && h.endRowIdx >= raw.startRow
+        );
+        const skipHint = overlapping.find((h) => h.kind === "skip");
+        const hasFocusHint = overlapping.some((h) => h.kind === "focus");
+        if (skipHint && !hasFocusHint) {
+          category = "skip";
+          detail = `Skip: ${skipHint.text}`;
+        }
       }
     }
 
