@@ -840,6 +840,27 @@ export function App() {
     }
   }, [applyReviewPayload, payload?.reviewKey, showToast]);
 
+  const handleRefreshLauncher = useCallback(async () => {
+    const app = appRef.current;
+    if (!app) return;
+    setRefreshing(true);
+    try {
+      const res = await app.callServerTool({
+        name: "open_review_guide",
+        arguments: {},
+      });
+      const sc = res?.structuredContent as ReviewPayload | undefined;
+      if (sc) {
+        applyReviewPayload(sc);
+        showToast("Refreshed saved reviews and workspace repos.");
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Refresh failed.");
+    } finally {
+      setRefreshing(false);
+    }
+  }, [applyReviewPayload, showToast]);
+
   const handleOpenSavedReview = useCallback(
     async (reviewKey: string) => {
       const app = appRef.current;
@@ -1633,7 +1654,19 @@ export function App() {
         <div className="launcher-wrap">
           <div className="launcher-inner">
             <div className="launcher-hero">
-              <div className="title-main">Code Review Viewer</div>
+              <div className="row-between" style={{ gap: 8 }}>
+                <div className="title-main">Code Review Viewer</div>
+                <button
+                  type="button"
+                  className="btn btn-subtle"
+                  disabled={refreshing || switchingReview}
+                  onClick={() => void handleRefreshLauncher()}
+                  title="Refresh saved reviews and workspace repos"
+                >
+                  <IconRefresh size={13} />
+                  {refreshing ? "Refreshing…" : "Refresh"}
+                </button>
+              </div>
               <p className="subtitle" style={{ margin: 0 }}>
                 {canMessage
                   ? "No review guide has been generated for this conversation yet. Generate one below so chapters and reasoning match this chat — or pick a saved review."
