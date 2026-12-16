@@ -137,12 +137,9 @@ def _save_review_record(payload: dict[str, Any], conversation_id: str | None = N
     key = str(payload["reviewKey"])
     existing_conv = reviews.get(key, {}).get("conversationId")
     resolved_conv = conversation_id or existing_conv
-    if resolved_conv:
-        prev_key = by_conv.get(resolved_conv)
-        if prev_key and prev_key != key:
-            reviews.pop(prev_key, None)
-        by_conv[resolved_conv] = key
     reviews[key] = _make_saved_review_record(payload, conversation_id=resolved_conv)
+    if resolved_conv:
+        by_conv[resolved_conv] = key
 
     if len(reviews) > MAX_SAVED_REVIEWS:
         ordered = sorted(reviews.items(), key=lambda kv: str(kv[1].get("updatedAt", "")), reverse=True)

@@ -403,8 +403,20 @@ def test_end_to_end_git_repo_and_security() -> None:
         rsc = ref_after_commit.structured_content or {}
         assert rsc["reviewKey"] == fresh_key
         assert "demo::src/app.ts" in rsc["reviewedKeys"]
-        same_title_count = sum(1 for r in rsc["recentReviews"] if r["title"] == "Fresh Rebuilt Review")
-        assert same_title_count == 1
+        # Creating a distinct explicit-subset review in the SAME conversation keeps both (replace_existing=False)
+        subset_res = asyncio.run(
+            mod.open_review_guide(
+                title="Explicit Subset Review",
+                repos=[{"id": "demo", "name": "demo", "path": str(repo)}],
+                chapters=[{"id": "ch1", "title": "1. Subset", "files": [{"repo": "demo", "path": "src/new.ts"}]}],
+                include_unlisted=False,
+                conversation_id="conv-patch",
+            )
+        )
+        ssc = subset_res.structured_content or {}
+        subset_key = ssc["reviewKey"]
+        recent_after_subset = [r["reviewKey"] for r in ssc["recentReviews"]]
+        assert fresh_key in recent_after_subset and subset_key in recent_after_subset
 
 
 def test_file_uri_to_path() -> None:

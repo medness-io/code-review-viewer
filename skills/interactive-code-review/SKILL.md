@@ -18,6 +18,7 @@ Use this skill to open a rich, mobile- and desktop-friendly code review in the *
 
 ### 0. Scope strictly to this conversation & delegate to a subagent
 - **Conversation-scoped by default:** Only include repositories and changes actually worked on or discussed in this conversation (unless the user explicitly asks for *"all repos"* or names another repo/branch). In a multi-repo workspace, **never** sweep in unrelated dirty sibling repositories.
+- **Explicit subset reviews:** If the user asks to review only a specific slice of the conversation (e.g., *"only the auth changes"*, *"only the last commit"*, *"only frontend"*), scope `repos`/`baseRef`/`chapters` to just that slice with `include_unlisted: false` and a distinct title (`replace_existing: false`) so any prior review in this conversation stays preserved in the Launcher.
 - **If this conversation's work is already committed** (clean `git status` in the touched repo), review the commits from this conversation by setting `baseRef` to the parent commit before this conversation's work (or `main`) instead of pulling in unrelated dirty repos.
 - Unless the change set is tiny (≤ 3 files already in context), **do not** run large `git diff` / file-reading loops in the main conversation.
 - Launch a subagent via `invoke_subagent` (`TypeName: "self"`, `Role: "Diff Review Analyst"`) with:
