@@ -22,6 +22,7 @@ import subprocess
 import sys
 from typing import Any
 from urllib.parse import unquote, urlparse
+import urllib.request
 
 from fastmcp import Context, FastMCP
 from mcp.types import CallToolResult, TextContent
@@ -61,6 +62,78 @@ def _reviews_store_file() -> Path:
 
 
 MAX_SAVED_REVIEWS = 25
+MAX_UNDO_DELETED_REVIEWS = 10
+_DELETED_REVIEWS: dict[str, dict[str, Any]] = {}
+_CONVERSATION_NAME_CACHE: dict[str, str] = {}
+
+
+def _get_conversation_run_state(conversation_id: str | None) -> str:
+    """Best-effort lookup of Antigravity ConversationService state.runState (empty string if unavailable)."""
+    cid = (conversation_id or "").strip()
+    if not cid:
+        return ""
+    addr = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "").strip()
+    csrf = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "").strip()
+    if not addr or not csrf:
+        return ""
+    try:
+        req = urllib.request.Request(
+            f"http://{addr}/product.v1.ConversationService/GetConversation",
+            data=json.dumps({"conversationId": cid}).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Connect-Protocol-Version": "1",
+                "x-antigravity-csrf-token": csrf,
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=0.8) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        if isinstance(data, dict):
+            st = data.get("state") if isinstance(data.get("state"), dict) else {}
+            return str(st.get("runState") or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _resolve_conversation_name(conversation_id: str | None) -> str:
+    """Resolve a human-readable conversation title via local Antigravity ConversationService."""
+    cid = (conversation_id or "").strip()
+    if not cid:
+        return ""
+    if cid in _CONVERSATION_NAME_CACHE:
+        return _CONVERSATION_NAME_CACHE[cid]
+    addr = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "").strip()
+    csrf = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "").strip()
+    if not addr or not csrf:
+        return ""
+    try:
+        req = urllib.request.Request(
+            f"http://{addr}/product.v1.ConversationService/GetConversation",
+            data=json.dumps({"conversationId": cid}).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Connect-Protocol-Version": "1",
+                "x-antigravity-csrf-token": csrf,
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=1.0) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        if isinstance(data, dict):
+            ann = data.get("annotations") if isinstance(data.get("annotations"), dict) else {}
+            title = str(ann.get("title") or "").strip()
+            if not title:
+                st = data.get("state") if isinstance(data.get("state"), dict) else {}
+                summary = str(st.get("summary") or "").strip().splitlines()[0] if st.get("summary") else ""
+                title = (summary[:69].rstrip() + "…") if len(summary) > 72 else summary
+            _CONVERSATION_NAME_CACHE[cid] = title
+            return title
+    except Exception:
+        pass
+    _CONVERSATION_NAME_CACHE[cid] = ""
+    return ""
 
 
 def _load_reviews_store() -> dict[str, Any]:
@@ -107,37 +180,97 @@ def _load_reviews_store() -> dict[str, Any]:
     return store
 
 
-def _make_saved_review_record(payload: dict[str, Any], conversation_id: str | None) -> dict[str, Any]:
+def _infer_project_name(repos: list[dict[str, Any]], explicit: str | None = None) -> str:
+    clean = (explicit or "").strip()
+    if clean:
+        return clean
+    valid = [r for r in (repos or []) if isinstance(r, dict)]
+    if not valid:
+        return "Workspace"
+    if len(valid) == 1:
+        return str(valid[0].get("name") or Path(str(valid[0].get("path") or "")).name or "Workspace")
+    parents = {
+        Path(str(r.get("path") or "")).parent.name
+        for r in valid
+        if str(r.get("path") or "").strip()
+    }
+    if len(parents) == 1:
+        only_parent = next(iter(parents))
+        if only_parent:
+            return only_parent
+    return str(valid[0].get("name") or "Workspace")
+
+
+def _make_saved_review_record(
+    payload: dict[str, Any],
+    conversation_id: str | None,
+    project_name: str | None = None,
+    conversation_name: str | None = None,
+    revision: int = 1,
+) -> dict[str, Any]:
+    repos_out = [
+        {
+            "id": r.get("id", ""),
+            "name": r.get("name", ""),
+            "path": r.get("path", ""),
+            "branch": r.get("branch", ""),
+            "head": r.get("head", ""),
+            "baseRef": r.get("baseRef", "HEAD"),
+        }
+        for r in (payload.get("repos") or [])
+    ]
+    resolved_project = _infer_project_name(
+        repos_out,
+        explicit=project_name or payload.get("projectName"),
+    )
+    resolved_conv_name = (
+        conversation_name
+        or payload.get("conversationName")
+        or _resolve_conversation_name(conversation_id)
+        or ""
+    ).strip()
     return {
         "reviewKey": payload["reviewKey"],
         "title": payload.get("title", "Code Review"),
         "summary": payload.get("summary", ""),
+        "projectName": resolved_project,
+        "conversationName": resolved_conv_name,
+        "revision": max(1, int(revision or 1)),
         "updatedAt": payload.get("updatedAt") or _now_iso(),
         "conversationId": conversation_id,
-        "repos": [
-            {
-                "id": r.get("id", ""),
-                "name": r.get("name", ""),
-                "path": r.get("path", ""),
-                "branch": r.get("branch", ""),
-                "head": r.get("head", ""),
-                "baseRef": r.get("baseRef", "HEAD"),
-            }
-            for r in (payload.get("repos") or [])
-        ],
+        "repos": repos_out,
         "totals": payload.get("totals") or {"files": 0, "core": 0, "added": 0, "deleted": 0},
         "rawInput": payload.get("rawInput") or {},
     }
 
 
-def _save_review_record(payload: dict[str, Any], conversation_id: str | None = None) -> None:
+def _save_review_record(
+    payload: dict[str, Any],
+    conversation_id: str | None = None,
+    project_name: str | None = None,
+    conversation_name: str | None = None,
+    bump_revision: bool = True,
+) -> int:
     store = _load_reviews_store()
     reviews: dict[str, Any] = store.setdefault("reviews", {})
     by_conv: dict[str, str] = store.setdefault("byConversation", {})
     key = str(payload["reviewKey"])
-    existing_conv = reviews.get(key, {}).get("conversationId")
-    resolved_conv = conversation_id or existing_conv
-    reviews[key] = _make_saved_review_record(payload, conversation_id=resolved_conv)
+    existing = reviews.get(key, {}) if isinstance(reviews.get(key), dict) else {}
+    resolved_conv = conversation_id or existing.get("conversationId")
+    resolved_project = project_name or payload.get("projectName") or existing.get("projectName")
+    resolved_conv_name = (
+        conversation_name or payload.get("conversationName") or existing.get("conversationName")
+    )
+    prev_rev = int(existing.get("revision") or 0)
+    next_rev = (prev_rev + 1) if bump_revision else max(1, prev_rev)
+    payload["revision"] = next_rev
+    reviews[key] = _make_saved_review_record(
+        payload,
+        conversation_id=resolved_conv,
+        project_name=resolved_project,
+        conversation_name=resolved_conv_name,
+        revision=next_rev,
+    )
     if resolved_conv:
         by_conv[resolved_conv] = key
 
@@ -148,23 +281,38 @@ def _save_review_record(payload: dict[str, Any], conversation_id: str | None = N
         store["byConversation"] = {c: rk for c, rk in by_conv.items() if rk in keep_keys}
 
     _save_json(_reviews_store_file(), store)
+    return next_rev
 
 
 def _list_recent_reviews() -> list[dict[str, Any]]:
     store = _load_reviews_store()
     reviews: dict[str, Any] = store.get("reviews", {})
     ordered = sorted(reviews.values(), key=lambda r: str(r.get("updatedAt", "")), reverse=True)
-    return [
-        {
-            "reviewKey": r.get("reviewKey", ""),
-            "title": r.get("title", "Code Review"),
-            "summary": r.get("summary", ""),
-            "updatedAt": r.get("updatedAt", ""),
-            "repos": r.get("repos", []),
-            "totals": r.get("totals", {"files": 0, "core": 0, "added": 0, "deleted": 0}),
-        }
-        for r in ordered
-    ]
+    dirty = False
+    out: list[dict[str, Any]] = []
+    for r in ordered:
+        conv_name = str(r.get("conversationName") or "").strip()
+        if not conv_name and r.get("conversationId"):
+            resolved = _resolve_conversation_name(str(r.get("conversationId")))
+            if resolved:
+                r["conversationName"] = resolved
+                conv_name = resolved
+                dirty = True
+        out.append(
+            {
+                "reviewKey": r.get("reviewKey", ""),
+                "title": r.get("title", "Code Review"),
+                "summary": r.get("summary", ""),
+                "projectName": _infer_project_name(r.get("repos", []), explicit=r.get("projectName")),
+                "conversationName": conv_name,
+                "updatedAt": r.get("updatedAt", ""),
+                "repos": r.get("repos", []),
+                "totals": r.get("totals", {"files": 0, "core": 0, "added": 0, "deleted": 0}),
+            }
+        )
+    if dirty:
+        _save_json(_reviews_store_file(), store)
+    return out
 
 
 def _extract_conversation_id(ctx: Context | None, explicit_id: str | None = None) -> str | None:
@@ -334,6 +482,44 @@ def _get_porcelain_stage_map(repo_root: Path) -> dict[str, tuple[str, str]]:
             rel = rel[1:-1]
         entries[rel] = (code, _parse_stage_state(code))
     return entries
+
+
+def _compute_repos_fingerprint(repos: list[dict[str, Any]]) -> tuple[str, dict[str, dict[str, str]]]:
+    """Compute a staging-independent fingerprint of actual file changes across repos, plus stageByRepo."""
+    hasher = hashlib.sha256()
+    stage_by_repo: dict[str, dict[str, str]] = {}
+    for repo_info in sorted(repos, key=lambda r: str(r.get("id") or r.get("path") or "")):
+        if not isinstance(repo_info, dict):
+            continue
+        rid = str(repo_info.get("id") or "").strip()
+        rpath = str(repo_info.get("path") or "").strip()
+        base_ref = _validate_base_ref(str(repo_info.get("baseRef") or "HEAD"))
+        if not rid or not rpath:
+            continue
+        try:
+            root = _resolve_repo_root(rpath)
+            head = _git_head_short(root)
+            porcelain = _get_porcelain_stage_map(root)
+            stage_by_repo[rid] = {rel: st for rel, (_code, st) in porcelain.items()}
+            rc_ns, out_ns, _ = _run_git(
+                root, ["-c", "core.quotepath=false", "diff", base_ref, "--numstat"]
+            )
+            hasher.update(f"repo:{rid}:{head}:{base_ref}\n".encode("utf-8"))
+            if rc_ns == 0 and out_ns:
+                hasher.update(out_ns.encode("utf-8", errors="replace"))
+            # Include sorted dirty file paths & byte sizes (ignores git staging state and mtime touches)
+            for rel in sorted(porcelain.keys()):
+                size = -1
+                try:
+                    p = root / rel
+                    if p.is_file():
+                        size = p.stat().st_size
+                except OSError:
+                    pass
+                hasher.update(f"f:{rel}:{size}\n".encode("utf-8"))
+        except Exception:
+            continue
+    return hasher.hexdigest()[:16], stage_by_repo
 
 
 def _get_repo_status_map(repo_root: Path, base_ref: str = "HEAD") -> dict[str, dict[str, Any]]:
@@ -668,13 +854,21 @@ def _normalize_hints(raw_hints: Any) -> list[dict[str, Any]]:
             except (TypeError, ValueError):
                 end_line = None
         raw_kind = str(item.get("kind") or "focus").strip().lower()
-        kind = "skip" if raw_kind in ("skip", "ignore", "boilerplate", "irrelevant") else "focus"
+        if raw_kind in ("skip", "ignore", "boilerplate", "irrelevant"):
+            kind = "skip"
+        elif raw_kind in ("qa", "question", "answer", "explain", "explanation"):
+            kind = "qa"
+        else:
+            kind = "focus"
         hint: dict[str, Any] = {"line": line, "kind": kind, "text": text}
         if end_line is not None and end_line > line:
             hint["endLine"] = end_line
         match_str = str(item.get("match") or "").strip()
         if match_str:
             hint["match"] = match_str[:120]
+        question_str = str(item.get("question") or "").strip()
+        if question_str:
+            hint["question"] = question_str[:240]
         out.append(hint)
     return out
 
@@ -684,6 +878,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "autoAdvanceOnDone": True,
     "sponsorDismissed": False,
     "mobileHand": "right",
+    "groupReviewsByProject": False,
+    "showShortcutBadges": True,
 }
 
 
@@ -699,6 +895,10 @@ def _load_settings(state: dict[str, Any]) -> dict[str, Any]:
             merged["sponsorDismissed"] = bool(raw["sponsorDismissed"])
         if raw.get("mobileHand") in ("left", "right"):
             merged["mobileHand"] = raw["mobileHand"]
+        if "groupReviewsByProject" in raw:
+            merged["groupReviewsByProject"] = bool(raw["groupReviewsByProject"])
+        if "showShortcutBadges" in raw:
+            merged["showShortcutBadges"] = bool(raw["showShortcutBadges"])
     return merged
 
 
@@ -938,11 +1138,14 @@ def _build_review_payload(
     total_deleted = sum(f["deleted"] for f in files_flat)
     core_count = sum(1 for f in files_flat if f["role"] == "core")
 
+    tree_fp, _ = _compute_repos_fingerprint(resolved_repos)
+
     return {
         "reviewKey": review_key,
         "title": clean_title,
         "summary": (summary or "").strip(),
         "updatedAt": _now_iso(),
+        "treeFingerprint": tree_fp,
         "repos": resolved_repos,
         "totals": {
             "files": len(files_flat),
@@ -973,6 +1176,14 @@ def _strip_raw_input(payload: dict[str, Any]) -> dict[str, Any]:
     rec = store.get("reviews", {}).get(str(payload.get("reviewKey") or ""), {})
     if isinstance(rec, dict) and rec.get("conversationId"):
         public["conversationId"] = rec["conversationId"]
+    if isinstance(rec, dict):
+        public["projectName"] = _infer_project_name(
+            public.get("repos", []),
+            explicit=rec.get("projectName") or public.get("projectName"),
+        )
+        if rec.get("conversationName"):
+            public["conversationName"] = rec["conversationName"]
+        public["revision"] = int(rec.get("revision") or payload.get("revision") or 1)
     public["recentReviews"] = recent
     public["usageStats"] = _load_usage_stats(state, len(recent))
     return public
@@ -1124,6 +1335,42 @@ def _apply_review_patch(
         touched_file_keys.add(f"{repo_id}::{rel_path}")
         upserted_files += 1
 
+    appended_hints = 0
+    for h_patch in patch.get("appendHints") or patch.get("append_hints") or []:
+        if not isinstance(h_patch, dict):
+            continue
+        rel_path = str(h_patch.get("path") or "").strip().lstrip("/")
+        if not rel_path:
+            continue
+        repo_id = str(h_patch.get("repo") or default_repo_id).strip() or default_repo_id
+        norm = _normalize_hints([h_patch])
+        if not norm:
+            continue
+        new_hint = norm[0]
+        target_entry: dict[str, Any] | None = None
+        for ch in chapters_in:
+            for rf in ch.get("files") or []:
+                if isinstance(rf, dict):
+                    rf_repo = str(rf.get("repo") or default_repo_id).strip()
+                    rf_path = str(rf.get("path") or "").strip().lstrip("/")
+                    if rf_repo == repo_id and rf_path == rel_path:
+                        target_entry = rf
+                        break
+            if target_entry is not None:
+                break
+        if target_entry is None:
+            dest_ch = chapters_in[0] if chapters_in else {"id": "ch1", "title": "1. Updates", "files": []}
+            if not chapters_in:
+                chapters_in.append(dest_ch)
+            target_entry = {"repo": repo_id, "path": rel_path, "role": "core", "note": ""}
+            dest_ch.setdefault("files", []).append(target_entry)
+        existing_hints = target_entry.setdefault("hints", [])
+        if not isinstance(existing_hints, list):
+            existing_hints = []
+            target_entry["hints"] = existing_hints
+        existing_hints.append(new_hint)
+        appended_hints += 1
+
     unmark_reviewed = patch.get("unmarkReviewed", patch.get("unmark_reviewed", True))
     unmarked_count = 0
     if unmark_reviewed and touched_file_keys:
@@ -1149,6 +1396,7 @@ def _apply_review_patch(
         "upsertedFiles": upserted_files,
         "removedFiles": removed_files,
         "updatedChapters": updated_chapters,
+        "appendedHints": appended_hints,
         "unmarkedReviewed": unmarked_count,
     }
 
@@ -1169,7 +1417,7 @@ def _rebuild_saved_review(review_key: str) -> dict[str, Any] | None:
         include_unlisted=bool(raw.get("includeUnlisted", True)),
         conversation_id=rec.get("conversationId"),
     )
-    _save_review_record(payload, conversation_id=rec.get("conversationId"))
+    _save_review_record(payload, conversation_id=rec.get("conversationId"), bump_revision=False)
     return payload
 
 
@@ -1205,6 +1453,8 @@ async def open_review_guide(
     chapters: list[dict[str, Any]] | None = None,
     include_unlisted: bool = True,
     conversation_id: str | None = None,
+    conversation_name: str | None = None,
+    project_name: str | None = None,
     patch: dict[str, Any] | None = None,
     replace_existing: bool = False,
     ctx: Context | None = None,
@@ -1216,6 +1466,9 @@ async def open_review_guide(
       checkmarks on untouched files and unmarks modified files by default).
     - Pass `replace_existing=True` when rebuilding a full guide from scratch to delete the
       previous saved review for this conversation.
+    - Pass `conversation_id`, `conversation_name` (short title of the current conversation), and
+      `project_name` (workspace/project name) so reviews are easy to recognize and group in the
+      Launcher.
     - When called with no arguments (e.g. from the sidebar or '+' pane menu), restores the review
       belonging to the active conversation (if matched), or opens the Review Launcher.
     """
@@ -1323,7 +1576,12 @@ async def open_review_guide(
         store = _load_reviews_store()
         store.get("reviews", {}).pop(old_conv_key, None)
         _save_json(_reviews_store_file(), store)
-    _save_review_record(payload, conversation_id=conv_id)
+    _save_review_record(
+        payload,
+        conversation_id=conv_id,
+        project_name=project_name,
+        conversation_name=conversation_name,
+    )
     public = _strip_raw_input(payload)
 
     text_summary = (
@@ -1354,6 +1612,21 @@ def get_file_diff(
         base_ref=base_ref,
         scope=scope,
     )
+    try:
+        root = _resolve_repo_root(repo_path)
+        rel_norm, _ = _safe_file_path(root, file_path)
+        rc_st, out_st, _ = _run_git(
+            root, ["-c", "core.quotepath=false", "status", "--porcelain=v1", "-uall", "--", rel_norm]
+        )
+        file_stage = "clean"
+        if rc_st == 0:
+            for line in out_st.splitlines():
+                if len(line) >= 4:
+                    file_stage = _parse_stage_state(line[:2])
+                    break
+        diff_data["stageState"] = file_stage
+    except Exception:
+        pass
     return CallToolResult(
         content=[
             TextContent(
@@ -1417,6 +1690,10 @@ def save_settings(settings: dict[str, Any]) -> CallToolResult:
             current["sponsorDismissed"] = bool(settings["sponsorDismissed"])
         if settings.get("mobileHand") in ("left", "right"):
             current["mobileHand"] = settings["mobileHand"]
+        if "groupReviewsByProject" in settings:
+            current["groupReviewsByProject"] = bool(settings["groupReviewsByProject"])
+        if "showShortcutBadges" in settings:
+            current["showShortcutBadges"] = bool(settings["showShortcutBadges"])
     state["settings"] = current
     _save_json(_state_file(), state)
     return CallToolResult(
@@ -1426,21 +1703,72 @@ def save_settings(settings: dict[str, Any]) -> CallToolResult:
 
 
 @mcp.tool(
+    name="get_launcher_data",
+    meta={"ui": {"visibility": ["app"]}},
+)
+async def get_launcher_data(ctx: Context | None = None) -> CallToolResult:
+    """Refresh saved review list and detected workspace repos for the Launcher without auto-restoring."""
+    recent = _list_recent_reviews()
+    detected = await _detect_workspace_repos(ctx)
+    state = _load_json(_state_file(), {"reviewed": {}, "comments": {}, "settings": {}})
+    return CallToolResult(
+        content=[TextContent(type="text", text=f"Loaded {len(recent)} saved review(s).")],
+        structuredContent={
+            "recentReviews": recent,
+            "detectedRepos": detected,
+            "settings": _load_settings(state),
+        },
+    )
+
+
+@mcp.tool(
     name="get_review_state",
     meta={"ui": {"visibility": ["app"]}},
 )
-def get_review_state(review_key: str) -> CallToolResult:
-    """Fast read of persisted reviewedKeys and pendingComments from disk (syncs Global <-> Local views)."""
+def get_review_state(
+    review_key: str,
+    conversation_id: str | None = None,
+) -> CallToolResult:
+    """Fast read of persisted reviewedKeys, pendingComments, and latest review version metadata."""
     key = review_key.strip()
     state = _load_json(_state_file(), {"reviewed": {}, "comments": {}, "settings": {}})
     reviewed_list = list(state.get("reviewed", {}).get(key, []))
     pending_comments = list(state.get("comments", {}).get(key, []))
+
+    store = _load_reviews_store()
+    reviews: dict[str, Any] = store.get("reviews", {})
+    by_conv: dict[str, str] = store.get("byConversation", {})
+    current_rec = reviews.get(key) if isinstance(reviews.get(key), dict) else None
+    conv_id = (
+        (conversation_id or "").strip()
+        or str((current_rec or {}).get("conversationId") or "").strip()
+    )
+    latest_key = key
+    if conv_id and conv_id in by_conv and by_conv[conv_id] in reviews:
+        latest_key = by_conv[conv_id]
+    latest_rec = reviews.get(latest_key) if isinstance(reviews.get(latest_key), dict) else current_rec
+    latest_revision = int((latest_rec or {}).get("revision") or 1)
+    latest_updated_at = str((latest_rec or {}).get("updatedAt") or "")
+    latest_title = str((latest_rec or {}).get("title") or "")
+
+    tree_fp, stage_by_repo = _compute_repos_fingerprint(
+        list((current_rec or {}).get("repos") or [])
+    )
+    agent_run_state = _get_conversation_run_state(conv_id)
+
     return CallToolResult(
         content=[TextContent(type="text", text=f"Synced state for {key}")],
         structuredContent={
             "reviewKey": key,
             "reviewedKeys": reviewed_list,
             "pendingComments": pending_comments,
+            "stageByRepo": stage_by_repo,
+            "treeFingerprint": tree_fp,
+            "agentRunState": agent_run_state,
+            "latestReviewKey": latest_key,
+            "latestRevision": latest_revision,
+            "latestUpdatedAt": latest_updated_at,
+            "latestTitle": latest_title,
         },
     )
 
@@ -1653,18 +1981,71 @@ def open_raw_repo_diff(repo_path: str, base_ref: str = "HEAD") -> CallToolResult
     meta={"ui": {"visibility": ["app"]}},
 )
 def delete_saved_review(review_key: str) -> CallToolResult:
-    """Remove a saved review from the local review history."""
+    """Remove a saved review from the local review history, keeping a short-lived undo snapshot."""
     key = review_key.strip()
     store = _load_reviews_store()
     reviews: dict[str, Any] = store.setdefault("reviews", {})
     by_conv: dict[str, str] = store.setdefault("byConversation", {})
-    reviews.pop(key, None)
+    removed = reviews.pop(key, None)
+    removed_conv_ids = [c for c, rk in by_conv.items() if rk == key]
     store["byConversation"] = {c: rk for c, rk in by_conv.items() if rk != key}
+    _save_json(_reviews_store_file(), store)
+    if isinstance(removed, dict):
+        _DELETED_REVIEWS.pop(key, None)
+        _DELETED_REVIEWS[key] = {
+            "record": removed,
+            "conversationIds": removed_conv_ids,
+        }
+        while len(_DELETED_REVIEWS) > MAX_UNDO_DELETED_REVIEWS:
+            oldest_key = next(iter(_DELETED_REVIEWS))
+            _DELETED_REVIEWS.pop(oldest_key, None)
+    recent = _list_recent_reviews()
+    deleted_title = str(removed.get("title") or "") if isinstance(removed, dict) else ""
+    return CallToolResult(
+        content=[TextContent(type="text", text=f"Removed saved review {key}.")],
+        structuredContent={
+            "deletedKey": key,
+            "deletedTitle": deleted_title,
+            "canUndo": isinstance(removed, dict),
+            "recentReviews": recent,
+        },
+    )
+
+
+@mcp.tool(
+    name="restore_saved_review",
+    meta={"ui": {"visibility": ["app"]}},
+)
+def restore_saved_review(review_key: str) -> CallToolResult:
+    """Restore a recently deleted saved review from the in-memory undo buffer."""
+    key = review_key.strip()
+    snapshot = _DELETED_REVIEWS.pop(key, None)
+    if not snapshot or not isinstance(snapshot.get("record"), dict):
+        recent = _list_recent_reviews()
+        return CallToolResult(
+            content=[TextContent(type="text", text=f"No undo snapshot available for {key}.")],
+            structuredContent={
+                "restoredKey": key,
+                "restored": False,
+                "recentReviews": recent,
+            },
+        )
+    store = _load_reviews_store()
+    reviews: dict[str, Any] = store.setdefault("reviews", {})
+    by_conv: dict[str, str] = store.setdefault("byConversation", {})
+    reviews[key] = snapshot["record"]
+    for cid in snapshot.get("conversationIds") or []:
+        if isinstance(cid, str) and cid and cid not in by_conv:
+            by_conv[cid] = key
     _save_json(_reviews_store_file(), store)
     recent = _list_recent_reviews()
     return CallToolResult(
-        content=[TextContent(type="text", text=f"Removed saved review {key}.")],
-        structuredContent={"deletedKey": key, "recentReviews": recent},
+        content=[TextContent(type="text", text=f"Restored saved review {key}.")],
+        structuredContent={
+            "restoredKey": key,
+            "restored": True,
+            "recentReviews": recent,
+        },
     )
 
 

@@ -7,6 +7,7 @@ export interface ResolvedHint {
   line: number;
   endLine?: number;
   kind: HintKind;
+  question?: string;
   text: string;
 }
 
@@ -79,6 +80,7 @@ export function resolveFileHints(
       line: rowLineNumber(rows[rowIdx]) ?? hint.line,
       endLine: hint.endLine,
       kind: hint.kind,
+      question: hint.question,
       text: hint.text,
     };
   });

@@ -143,6 +143,7 @@ export function ChapterOverview({
                     title="Previous chapter ([)"
                   >
                     <IconChevronLeft size={13} /> Prev
+                    <kbd className="btn-kbd desktop-kbd">[</kbd>
                   </button>
                   <button
                     type="button"
@@ -151,6 +152,7 @@ export function ChapterOverview({
                     title="Next chapter (])"
                   >
                     Next <IconChevronRight size={13} />
+                    <kbd className="btn-kbd desktop-kbd">]</kbd>
                   </button>
                 </>
               )}
@@ -167,6 +169,7 @@ export function ChapterOverview({
                     ? "Continue chapter"
                     : "Start chapter"}
                   <IconChevronRight size={13} />
+                  <kbd className="btn-kbd btn-kbd-primary desktop-kbd">j</kbd>
                 </button>
               )}
             </div>

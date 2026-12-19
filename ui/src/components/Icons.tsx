@@ -163,3 +163,36 @@ export const IconNote = ({ size = 13, className }: IconProps) => (
     <path d="M5 5.75h6M5 8.25h6M5 10.75h3.5" />
   </svg>
 );
+
+export const IconGitDiff = ({ size = 16, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2" />
+    <path d="M8 4.75v3.5M6.25 6.5h3.5M6.25 10.75h3.5" />
+  </svg>
+);
+
+export const IconFolderTree = ({ size = 16, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M2.5 3.5h4.5l1.2 1.5h5.3v2.5" />
+    <path d="M4.5 7.5v5.5h3" />
+    <path d="M4.5 10.25h3" />
+    <rect x="7.5" y="9" width="6" height="2.5" rx="0.75" />
+    <rect x="7.5" y="12" width="4.5" height="2" rx="0.6" />
+  </svg>
+);
+
+export const IconChapters = ({ size = 16, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <path d="M3 4.25h1.2M6.5 4.25h6.5" />
+    <path d="M3 8h1.2M6.5 8h6.5" />
+    <path d="M3 11.75h1.2M6.5 11.75h4.5" />
+  </svg>
+);
+
+export const IconAsk = ({ size = 16, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <circle cx="8" cy="8" r="5.75" />
+    <path d="M6.25 6.3a1.85 1.85 0 0 1 3.55.7c0 1.15-1.3 1.45-1.65 2.15-.1.2-.15.4-.15.65" />
+    <circle cx="8" cy="11.6" r="0.65" fill="currentColor" stroke="none" />
+  </svg>
+);

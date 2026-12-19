@@ -1,30 +1,29 @@
 # Code Review Viewer for Antigravity
 
-A fast, keyboard-first code review IDE right inside Antigravity's side pane — turning large AI-generated diffs into structured, chapter-guided walkthroughs with live git staging and batch review comments.
+A structured, keyboard-first, and mobile-ready code review IDE built right into Antigravity — designed for reviewing multi-repo, AI-generated changes without losing architectural context.
 
 ## Why This Exists
 
-When working with AI coding agents, a single task easily touches 30–60 files across multiple architectural layers. Reviewing that in a traditional editor is clunky: you open a generated review guide in one pane, the git changes tree on the left, and file diffs in the middle. There is never enough room for the review context on top, jumping between the guide and individual files breaks flow, and alphabetical file lists hide *why* changes were made.
+Working with AI coding agents changes how software gets built, and standard review UIs haven't caught up:
 
-**Code Review Viewer** puts the entire review workflow directly inside Antigravity:
+1. **Multi-workspace blindness:** In multi-repo projects, reviewing changes directly in Antigravity mixes files together or misses uncommitted changes outside the primary workspace. It's hard to see what actually changed and where.
+2. **Structure matters more than filenames:** A class or file name alone rarely tells you if code landed in the right package or architectural layer. Seeing the **full changes tree** — grouped by repository and directory — is the fastest way to verify that the code is properly organized.
+3. **Massive diffs where you know the plan, not every line:** Most of the time you set the direction and align on the plan, and the agent implements the work across dozens of files. To review that confidently, you need the **full narrative flow** (*Goal, Why, How, Before → After, Edge Cases*) and per-file notes right next to the diff — not a flat alphabetical file list.
+4. **Speed and zero friction:** Reviewing shouldn't feel like a chore. Everything — jumping between chapters, skipping mechanical noise, unfolding folded context, leaving batch comments, and marking files done — should flow effortlessly from the keyboard.
+5. **Reviewing on the go with Antigravity Remote:** Delegating a task from your phone is easy; reviewing the result on a phone screen is barely possible in a desktop-first UI. Code Review Viewer includes a dedicated **one-handed mobile dock** (switchable between left and right hand) so you can actually review diffs and leave comments from mobile.
 
-- **Full changes tree on the left** with instant `Tree | Chapters` switching (`t`), drag-resizing, and role/status filtering.
-- **Chapter-guided walkthrough on top** (`Overview → Core files → Plumbing / Tests / Infra`) with a clickable chapter picker, segmented dash stepper, and collapsible per-file review notes (`r`).
-- **Live syntax-highlighted diffs** (`vs HEAD`, `Unstaged`, or `Staged` scopes) with word-level highlights, hunk navigation (`n`/`p`), whole-file expansion (`w`), and one-key git staging (`s`).
-- **GitHub-style batch review comments** (`c`, `Shift+S`) queued across multiple files and sent straight back to the owning Antigravity conversation.
-
-Everything runs **100% locally** with zero configuration and no external services.
+Everything runs **100% locally** with zero configuration and no external services. It's an early, open-source effort with plenty of room to grow and integrate even more tightly into Antigravity over time.
 
 ---
 
 ## Key Features
 
-- **Conversation-Aware Review Guide (`interactive-code-review` skill):** Synthesizes uncommitted or branch diffs into logical feature chapters (*Goal, Why, How, Before → After, Edge Cases*) and tags every file as `Core`, `Plumbing`, `Test`, or `Infra` with concise review notes. Unlisted dirty files are automatically appended so nothing slips through.
-- **Live Git Diffs & Staging:** Lazy-loads `git diff -U99999` on demand across `HEAD`, `Unstaged`, and `Staged` scopes; supports single-file and partial-stage (`Stage rest`) actions directly from the viewer.
-- **Syntax Highlighting & Responsive Layout:** Powered by `highlight.js` (19 languages, synced to Antigravity's light/dark theme) with word-level diff highlights and a 3-tier responsive layout (`>= 720px` dual-pane with Auto switching Split / 1-column at `diffPane >= 700px`; `< 720px` single-pane).
-- **Batch Review Comments → Agent Chat:** Click any line number or press `c` on the focused hunk to queue comments (`Add to review`) or send immediately (`Send now`), then submit the full batch via `Shift+S`.
-- **Isolated Per-Conversation History & Launcher:** Keeps review sessions scoped by `conversation_id`, lets you switch between recent reviews, or open a raw live repo diff with zero LLM wait from the side pane `+` menu or global sidebar.
-- **Persistent Settings:** Toggle `Sync Done ↔ Git Stage` and `Auto-advance on Done / Stage` from the gear menu.
+- **Multi-Repo Tree + Chapter Walkthrough (`t`):** Switch instantly between the full directory **Tree** (grouped by repository) and **Chapters** (`Overview → Core Logic → Plumbing / Infra / Tests`) with a Review Intro landing page, clickable chapter picker, and segmented dash stepper.
+- **Conversation-Aware Review Guide (`interactive-code-review` skill):** Synthesizes uncommitted or branch diffs in a subagent (keeping your main chat context clean) into logical chapters, 2-level file notes (short summary + expandable detail via `r` / `Shift+R`), and sparse inline **focus / skip hints** (`h` / `i`). Supports **incremental patching** after review fixes without rebuilding from scratch.
+- **Smart Diff Navigation & Live Git Staging:** Lazy-loads `git diff -U99999` across `vs HEAD`, `Unstaged`, and `Staged` scopes; highlights mechanical changes (renames, imports, comments, formatting, `skip` hints) so `Shift+N` / `Shift+P` jumps straight to relevant logic; supports incremental 10-line context unfolding (`Shift+↑`/`↓`), line-by-line cursor (`↑`/`↓`), in-diff search (`Cmd/Ctrl+F`), and optional **Use Git Stage to track Done**.
+- **GitHub-Style Batch Review Comments → Agent Chat:** Click any line or press `c` on the cursor line to queue comments (`Cmd/Ctrl+Enter`) or send immediately (`Cmd/Ctrl+Shift+Enter`), then submit the full batch via `Shift+S` (`Cmd/Ctrl+Enter` anywhere in the dialog).
+- **One-Handed Mobile Experience:** Dedicated two-row bottom thumb dock on touch devices (both in the file tree and diff view) with left/right hand switching, synced Done/comments between Global and Local views, and a live **New review version available · Reload** toast.
+- **Project-Grouped Launcher & Safe History:** Auto-refreshes saved reviews on open, labels them with **project** and **conversation** names, groups by project, and provides a 6-second **Undo** toast when removing a review.
 
 ---
 
@@ -70,11 +69,11 @@ agy plugin install ./code-review-viewer
 
 Ask Antigravity in any conversation:
 
-- *"Prepare an interactive code review for all uncommitted changes"*
+- *"Prepare an interactive code review for the changes we worked on"*
 - *"Review my current branch diff against main in Code Review Viewer"*
-- *"Walk me through the uncommitted Core Logic changes first"*
+- *"Update the code review with the fixes we just made"*
 
-You can also open **Code Review Viewer** directly from Antigravity's side pane **`+`** menu or left sidebar to inspect raw workspace diffs or revisit saved reviews.
+You can also open **Code Review Viewer** directly from Antigravity's side pane **`+`** menu or left sidebar to inspect raw workspace diffs or revisit saved reviews grouped by project.
 
 ---
 
@@ -88,25 +87,28 @@ You can also open **Code Review Viewer** directly from Antigravity's side pane *
 | `g` | Go to next undone (unreviewed) file |
 | `n` / `p` | Next / previous change (hunk) in file |
 | `Shift+N` / `Shift+P` | Next / previous relevant change (skips renames, imports, comments, fmt, `skip` hints) |
-| `h` / `Shift+H` | Next / previous inline review hint (syncs hunk cursor) |
+| `h` / `Shift+H` | Next / previous inline review hint (syncs hunk & line cursor) |
 | `i` | Toggle inline review hint callouts open / closed |
 | `Cmd/Ctrl+F` | Find in current file diff (`Enter` / `Shift+Enter` for next / prev) |
-| `↑` / `↓` | Scroll diff or overview (`PgUp` / `PgDn` for page) |
+| `↑` / `↓` / `w` / `s` | Move line cursor up / down in diff (or scroll overview) |
+| `PgUp` / `PgDn` / `Space` / `Shift+Space` | Move line cursor up / down by a full page |
 | `←` / `→` | Horizontal scroll (when Wrap is Off) |
-| `d` | Toggle Mark done (reviewed) |
-| `s` | Stage / Stage rest / unstage current file |
-| `c` | Add comment on focused change |
-| `Shift+S` | Open Submit Review batch comments modal |
+| `d` | Toggle Done (and stage/unstage when *Use Git Stage to track Done* is on) |
+| `x` | Stage / Stage rest / unstage current file (when manual staging is used) |
+| `c` | Add comment on cursor line (or focused change) |
+| `a` | Ask why (inline Q&A explanation patched back onto cursor line) |
+| `Shift+S` | Open Submit Review batch comments dialog (`Cmd/Ctrl+Enter` to submit) |
 | `u` | Toggle Unstaged (vs staged) / vs HEAD diff |
-| `w` | Toggle Whole file view |
+| `f` | Toggle Whole file view |
 | `Shift+↑` / `Shift+↓` | Unfold 10 lines above / below focused change |
 | `Cmd/Ctrl+Shift+↑` / `↓` | Unfold entire section above / below focused change |
 | `z` | Collapse / expand top controls toolbar |
 | `r` / `Shift+R` | Toggle Review notes (`hidden` ↔ `short`) / expand `detailed` notes |
-| `b` | Collapse / expand left sidebar |
+| `b` | Collapse / expand left sidebar (or switch pane in narrow view) |
 | `t` | Toggle Tree / Chapters sidebar view |
-| `?` | Show / hide keyboard shortcuts |
-| `Esc` | Close modal / dropdown / comment box |
+| `Shift+K` | Show / hide inline desktop shortcut badges |
+| `?` | Show / hide keyboard shortcuts cheat sheet |
+| `Esc` | Close modal / dropdown / comment box / inline hints |
 
 ---
 

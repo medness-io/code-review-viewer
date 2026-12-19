@@ -66,8 +66,10 @@ Call the MCP tool `open_review_guide` on server `code-review-viewer_code_review_
 ```json
 {
   "title": "Short Review Title",
-  "summary": "Build/test status (e.g. tsc 0 errors · eslint clean · 42/42 tests)",
+  "summary": "1–2 concise sentences explaining the overall solution, architectural approach, and key trade-offs (do not dump raw CLI build/test command output here)",
   "conversation_id": "<current Conversation ID if available>",
+  "conversation_name": "<short human-readable topic of this conversation>",
+  "project_name": "<workspace or project name, e.g. code-review-viewer or ASTRA>",
   "repos": [
     { "id": "webapp", "name": "webapp", "path": "/abs/path/to/repo", "baseRef": "HEAD" }
   ],
@@ -96,7 +98,7 @@ Call the MCP tool `open_review_guide` on server `code-review-viewer_code_review_
 }
 ```
 
-- Always pass `conversation_id` when available in context so the review stays scoped to this conversation and never bleeds into other conversations.
+- Always pass `conversation_id`, `conversation_name` (a short 3–6 word title of this conversation/task), and `project_name` (the workspace or project name) so the review stays scoped to this conversation and is clearly labeled & groupable in the Launcher.
 - Set `baseRef: "HEAD"` for uncommitted changes (default), or e.g. `"main"` when reviewing a feature branch.
 - The server automatically computes live diff stats, appends any omitted uncommitted files under an `"Other Uncommitted Files"` chapter, persists reviewed checkmarks, and lazy-loads full diffs on tap inside the UI.
 
@@ -108,7 +110,7 @@ When this conversation **already has an open Code Review** and you finish addres
     ```json
     {
       "conversation_id": "<current Conversation ID>",
-      "summary": "Updated build/test status",
+      "summary": "Optional updated 1–2 sentence overview of the solution if scope changed",
       "patch": {
         "updateChapters": [{ "id": "ch1", "beforeAfter": "..." }],
         "upsertFiles": [
@@ -124,5 +126,30 @@ When this conversation **already has an open Code Review** and you finish addres
   - **Ask the user first** before rebuilding: state briefly that the changes significantly reshaped the review and ask whether to replace the existing review with a fresh guide (using `replace_existing: true`, which deletes the old saved review) or patch the current one.
 - Do **not** auto-update the review after every intermediate coding edit — only after completing review feedback or when the user asks.
 
-### 5. Keep the chat reply concise
+### 5. Answering Inline "Ask Why" Questions from the Viewer
+When the user sends a `[Code Review Q&A]` request from the viewer asking why a specific line/block was implemented a certain way:
+- If you already know the reason from the current conversation, answer directly in **2–4 concise sentences**.
+- If you need to inspect surrounding code, callers, or git history, delegate the lookup to a **`flash` or `flash_lite` `research` subagent** (`invoke_subagent`) so main context stays clean and fast.
+- Patch the explanation directly back onto that line using `open_review_guide` with `patch.appendHints` and `unmarkReviewed: false` (so the user sees the answer right inside the diff without leaving the viewer):
+  ```json
+  {
+    "conversation_id": "<current Conversation ID>",
+    "patch": {
+      "appendHints": [
+        {
+          "repo": "<repo>",
+          "path": "<path>",
+          "line": 42,
+          "match": "<short snippet>",
+          "kind": "qa",
+          "question": "<user's question>",
+          "text": "<2-4 sentence explanation>"
+        }
+      ],
+      "unmarkReviewed": false
+    }
+  }
+  ```
+
+### 6. Keep the chat reply concise
 After calling `open_review_guide`, do **not** re-dump the file tables or diffs in chat. Reply in 1–3 concise sentences confirming the viewer is open or updated, stating verification status, and highlighting any open questions or decisions.

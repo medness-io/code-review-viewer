@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { IconClose } from "./Icons";
 import type { PendingComment } from "../types";
 
@@ -35,6 +35,20 @@ export function SubmitReviewModal({
     list.push(c);
     byFile.set(c.path, list);
   }
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        if (comments.length > 0 && canMessage && !submitting) {
+          e.preventDefault();
+          e.stopPropagation();
+          onSubmit();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [canMessage, comments.length, onSubmit, submitting]);
 
   return (
     <div
@@ -120,12 +134,6 @@ export function SubmitReviewModal({
                 className="comment-input"
                 value={summary}
                 onChange={(e) => onSummaryChange(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                    e.preventDefault();
-                    onSubmit();
-                  }
-                }}
                 placeholder="Optional overall review message… (Cmd/Ctrl+Enter to submit)"
               />
 

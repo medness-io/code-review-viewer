@@ -370,6 +370,47 @@ def test_end_to_end_git_repo_and_security() -> None:
         )
         psc = patched_res.structured_content or {}
         assert psc["reviewKey"] == p_key
+        assert psc["revision"] == 2
+        st_res = mod.get_review_state(p_key, conversation_id="conv-patch")
+        st_sc = st_res.structured_content or {}
+        assert st_sc["latestReviewKey"] == p_key
+        assert st_sc["latestRevision"] == 2
+        assert isinstance(st_sc.get("stageByRepo"), dict)
+        assert "demo" in st_sc["stageByRepo"]
+        fp_before = st_sc.get("treeFingerprint")
+        assert isinstance(fp_before, str) and len(fp_before) == 16
+        # Staging a file must NOT change treeFingerprint (prevents false "Files changed on disk" toasts)
+        _git(repo, "add", "src/app.ts")
+        st_staged = mod.get_review_state(p_key, conversation_id="conv-patch")
+        assert (st_staged.structured_content or {}).get("treeFingerprint") == fp_before
+        (repo / "src" / "app.ts").write_text("export const v = 999;\n", encoding="utf-8")
+        st_res2 = mod.get_review_state(p_key, conversation_id="conv-patch")
+        fp_after = (st_res2.structured_content or {}).get("treeFingerprint")
+        assert fp_after != fp_before
+
+        # appendHints adds an inline Q&A explanation without unmarking reviewed files
+        qa_res = asyncio.run(
+            mod.open_review_guide(
+                conversation_id="conv-patch",
+                patch={
+                    "appendHints": [
+                        {
+                            "repo": "demo",
+                            "path": "src/new.ts",
+                            "line": 1,
+                            "kind": "qa",
+                            "question": "Why this helper?",
+                            "text": "Keeps state pure and testable.",
+                        }
+                    ],
+                    "unmarkReviewed": False,
+                },
+            )
+        )
+        qsc = qa_res.structured_content or {}
+        assert "demo::src/new.ts" in qsc["reviewedKeys"]
+        qa_file = next(f for f in qsc["files"] if f["path"] == "src/new.ts")
+        assert any(h["kind"] == "qa" and h.get("question") == "Why this helper?" for h in qa_file["hints"])
         assert psc["summary"] == "After review fix"
         assert psc["totals"]["files"] == 3
         assert psc["chapters"][0]["beforeAfter"] == "Updated behavior"
@@ -411,12 +452,35 @@ def test_end_to_end_git_repo_and_security() -> None:
                 chapters=[{"id": "ch1", "title": "1. Subset", "files": [{"repo": "demo", "path": "src/new.ts"}]}],
                 include_unlisted=False,
                 conversation_id="conv-patch",
+                conversation_name="Auth Cleanup Chat",
+                project_name="Demo Project",
             )
         )
         ssc = subset_res.structured_content or {}
         subset_key = ssc["reviewKey"]
         recent_after_subset = [r["reviewKey"] for r in ssc["recentReviews"]]
         assert fresh_key in recent_after_subset and subset_key in recent_after_subset
+        launcher_res = asyncio.run(mod.get_launcher_data())
+        lsc = launcher_res.structured_content or {}
+        subset_summary = next(r for r in lsc["recentReviews"] if r["reviewKey"] == subset_key)
+        assert subset_summary["projectName"] == "Demo Project"
+        assert subset_summary["conversationName"] == "Auth Cleanup Chat"
+
+        # Delete + Undo restore preserves review record and conversation mapping
+        del_res = mod.delete_saved_review(subset_key)
+        dsc = del_res.structured_content or {}
+        assert dsc["canUndo"] is True
+        assert dsc["deletedTitle"] == "Explicit Subset Review"
+        assert subset_key not in [r["reviewKey"] for r in dsc["recentReviews"]]
+
+        undo_res = mod.restore_saved_review(subset_key)
+        usc = undo_res.structured_content or {}
+        assert usc["restored"] is True
+        restored_summary = next(r for r in usc["recentReviews"] if r["reviewKey"] == subset_key)
+        assert restored_summary["conversationName"] == "Auth Cleanup Chat"
+        assert restored_summary["projectName"] == "Demo Project"
+        store_after_undo = mod._load_reviews_store()
+        assert store_after_undo["byConversation"].get("conv-patch") == subset_key
 
 
 def test_file_uri_to_path() -> None:

@@ -2,13 +2,14 @@ export type FileRole = "core" | "plumbing" | "test" | "infra";
 export type GitKind = "MOD" | "NEW" | "DEL" | "CLEAN";
 export type StageState = "unstaged" | "staged" | "partial" | "clean";
 export type DiffScope = "head" | "unstaged" | "staged";
-export type HintKind = "focus" | "skip";
+export type HintKind = "focus" | "skip" | "qa";
 
 export interface ReviewHint {
   line: number;
   endLine?: number;
   kind: HintKind;
   match?: string;
+  question?: string;
   text: string;
 }
 
@@ -62,6 +63,8 @@ export interface RecentReviewSummary {
   reviewKey: string;
   title: string;
   summary: string;
+  projectName?: string;
+  conversationName?: string;
   updatedAt: string;
   repos: RepoSummary[];
   totals: {
@@ -101,6 +104,8 @@ export interface ViewerSettings {
   autoAdvanceOnDone?: boolean;
   sponsorDismissed?: boolean;
   mobileHand?: "left" | "right";
+  groupReviewsByProject?: boolean;
+  showShortcutBadges?: boolean;
 }
 
 export interface UsageStats {
@@ -113,9 +118,13 @@ export interface ReviewPayload {
   error?: string;
   reviewKey?: string;
   conversationId?: string | null;
+  projectName?: string;
+  conversationName?: string;
   title?: string;
   summary?: string;
+  revision?: number;
   updatedAt?: string;
+  treeFingerprint?: string;
   repos?: RepoSummary[];
   totals?: {
     files: number;

@@ -69,6 +69,7 @@ export function ReviewIntro({
                     ? "Continue review"
                     : "Start review"}
                   <IconChevronRight size={13} />
+                  <kbd className="btn-kbd btn-kbd-primary desktop-kbd">j</kbd>
                 </button>
               )}
             </div>

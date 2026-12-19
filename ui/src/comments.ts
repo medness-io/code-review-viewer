@@ -56,3 +56,31 @@ export function formatBatchReviewMessage(
 
   return lines.join("\n");
 }
+
+export function formatAskWhyMessage(args: {
+  repo: string;
+  path: string;
+  line: number;
+  side: "old" | "new";
+  question: string;
+  codeSnippet?: string;
+  previousAnswer?: string;
+  reviewKey?: string;
+}): string {
+  const cleanQ = args.question.trim() || "Why was this implemented this way?";
+  const snippet = (args.codeSnippet || "").trim();
+  const prev = (args.previousAnswer || "").trim();
+  const matchHint = snippet ? snippet.slice(0, 60) : "";
+  const lines = [
+    `[Code Review Q&A] ${args.repo}/${args.path}:${args.line} (${args.side} line)`,
+    ...(snippet ? [`> \`${snippet}\``] : []),
+    ...(prev ? ["", `**Previous answer:** ${prev}`] : []),
+    "",
+    `**${prev ? "Follow-up" : "Question"}:** ${cleanQ}`,
+    "",
+    "Please answer concisely (2–4 sentences) and patch the explanation directly back onto this line in Code Review Viewer using `open_review_guide` with `patch.appendHints` (`kind: \"qa\"`, `unmarkReviewed: false`)" +
+      (matchHint ? ` and \`match: ${JSON.stringify(matchHint)}\`` : "") +
+      ". If you need to inspect surrounding code or callers, delegate the lookup to a `flash` or `flash_lite` `research` subagent.",
+  ];
+  return lines.join("\n");
+}

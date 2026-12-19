@@ -6,7 +6,12 @@ import {
 } from "@modelcontextprotocol/ext-apps";
 import { z } from "zod";
 import { ChapterOverview } from "./components/ChapterOverview";
+import { DiffTable } from "./components/DiffTable";
+import { LauncherView } from "./components/LauncherView";
+import { ReviewMobileDock, SidebarMobileDock } from "./components/MobileDock";
 import { ReviewIntro } from "./components/ReviewIntro";
+import { ShortcutsModal } from "./components/ShortcutsModal";
+import { ToastStack } from "./components/ToastStack";
 import {
   IconCheck,
   IconChevronDown,
@@ -21,7 +26,6 @@ import {
   IconFileFull,
   IconHint,
   IconKeyboard,
-  IconNote,
   IconPlus,
   IconRefresh,
   IconSettings,
@@ -32,7 +36,33 @@ import {
   IconWrap,
 } from "./components/Icons";
 import { SubmitReviewModal } from "./components/SubmitReviewModal";
-import { formatBatchReviewMessage, formatSingleComment } from "./comments";
+import {
+  cleanChapterTitle,
+  FEEDBACK_URL,
+  IS_MAC,
+  MOD_ADD_LABEL,
+  MOD_SEND_LABEL,
+  REPO_URL,
+  ROLE_META,
+  splitDisplayPath,
+  splitFileNotes,
+  SPONSOR_URL,
+  toFileUri,
+  type AgentStatusBanner,
+  type CommentTarget,
+  type FilterKind,
+  type LayoutMode,
+  type NotesMode,
+  type QaNotification,
+  type SidebarViewMode,
+  type StaleUpdateInfo,
+  type ToastItem,
+} from "./utils";
+import {
+  formatAskWhyMessage,
+  formatBatchReviewMessage,
+  formatSingleComment,
+} from "./comments";
 import {
   buildSplitPairs,
   buildVisibleSegments,
@@ -68,113 +98,7 @@ import type {
   StageState,
 } from "./types";
 
-type FilterKind = "all" | FileRole | "unreviewed" | "staged";
-type LayoutMode = "auto" | "unified" | "split";
-type SidebarViewMode = "tree" | "chapters";
-type NotesMode = "hidden" | "short" | "detailed";
-
-interface CommentTarget {
-  fileKey: string;
-  path: string;
-  line: number;
-  side: "old" | "new";
-  codeSnippet?: string;
-}
-
-const ROLE_META: Record<FileRole, { label: string }> = {
-  core: { label: "Core" },
-  plumbing: { label: "Plumbing" },
-  test: { label: "Test" },
-  infra: { label: "Infra" },
-};
-
 const TOGGLE_PANE_SCHEMA = z.object({ isError: z.boolean().optional() }).passthrough();
-
-const SHORTCUT_ITEMS: Array<{ keys: string[]; label: string }> = [
-  { keys: ["j", "k"], label: "Next / previous step (chapter overview & files)" },
-  { keys: ["[", "]"], label: "Previous / next chapter" },
-  { keys: ["o"], label: "Jump to current chapter overview" },
-  { keys: ["g"], label: "Go to next undone (unreviewed) file" },
-  { keys: ["n", "p"], label: "Next / previous change (hunk) in file" },
-  { keys: ["Shift", "N / P"], label: "Next / previous relevant change (skips renames, imports, fmt, skip hints)" },
-  { keys: ["h", "Shift+H"], label: "Next / previous inline review hint (syncs hunk cursor)" },
-  { keys: ["i"], label: "Toggle inline review hints open / closed" },
-  { keys: ["Cmd/Ctrl", "F"], label: "Find in current file diff (Enter / Shift+Enter for next / prev)" },
-  { keys: ["↑", "↓"], label: "Scroll diff or overview (PgUp / PgDn for page)" },
-  { keys: ["←", "→"], label: "Horizontal scroll (when Wrap is Off)" },
-  { keys: ["d"], label: "Toggle Mark done (reviewed)" },
-  { keys: ["s"], label: "Stage / Stage rest / unstage current file" },
-  { keys: ["c"], label: "Add comment on focused change" },
-  { keys: ["Shift", "S"], label: "Open Submit Review batch comments" },
-  { keys: ["u"], label: "Toggle Unstaged (vs staged) / vs HEAD diff" },
-  { keys: ["w"], label: "Toggle Whole file view" },
-  { keys: ["Shift", "↑ / ↓"], label: "Unfold 10 lines above / below focused change" },
-  { keys: ["Cmd/Ctrl+Shift", "↑ / ↓"], label: "Unfold entire section above / below focused change" },
-  { keys: ["z"], label: "Collapse / expand top controls toolbar" },
-  { keys: ["r", "Shift+R"], label: "Toggle Review notes (hidden / short) · Shift+R for detailed" },
-  { keys: ["b"], label: "Collapse / expand sidebar (or switch pane in narrow view)" },
-  { keys: ["t"], label: "Toggle Tree / Chapters sidebar view" },
-  { keys: ["?"], label: "Show / hide keyboard shortcuts" },
-  { keys: ["Esc"], label: "Close modal / dropdown / comment box" },
-];
-
-const IS_MAC =
-  typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
-const MOD_ADD_LABEL = IS_MAC ? "⌘↵" : "Ctrl+↵";
-const MOD_SEND_LABEL = IS_MAC ? "⌘⇧↵" : "Ctrl+⇧↵";
-const SPONSOR_URL = "https://github.com/sponsors/medness-io";
-const REPO_URL = "https://github.com/medness-io/code-review-viewer";
-const FEEDBACK_URL = "https://github.com/medness-io/code-review-viewer/issues/new/choose";
-
-function cleanChapterTitle(title: string): string {
-  return title.replace(/^\d+[.)]\s+/, "").trim() || title;
-}
-
-function splitFileNotes(
-  note: string,
-  detail?: string
-): { shortText: string; detailText: string } {
-  const cleanNote = (note || "").trim();
-  const cleanDetail = (detail || "").trim();
-  if (cleanDetail) {
-    return { shortText: cleanNote, detailText: cleanDetail };
-  }
-  if (!cleanNote) return { shortText: "", detailText: "" };
-  const nlIdx = cleanNote.indexOf("\n");
-  if (nlIdx > 0) {
-    return {
-      shortText: cleanNote.slice(0, nlIdx).trim(),
-      detailText: cleanNote.slice(nlIdx + 1).trim(),
-    };
-  }
-  const sentenceMatch = cleanNote.match(/^(.+?[.!?])\s+(.+)$/);
-  if (sentenceMatch) {
-    return {
-      shortText: sentenceMatch[1].trim(),
-      detailText: sentenceMatch[2].trim(),
-    };
-  }
-  return { shortText: cleanNote, detailText: "" };
-}
-
-function splitDisplayPath(repoName: string, relPath: string): { dir: string; file: string } {
-  const full = `${repoName}/${relPath}`;
-  const slash = full.lastIndexOf("/");
-  if (slash === -1) return { dir: "", file: full };
-  return { dir: full.slice(0, slash + 1), file: full.slice(slash + 1) };
-}
-
-function toFileUri(absPath: string): string {
-  const normalized = absPath.replace(/\\/g, "/");
-  const withLeadingSlash = normalized.startsWith("/") ? normalized : `/${normalized}`;
-  const encoded = withLeadingSlash
-    .split("/")
-    .map((segment, idx) =>
-      idx === 1 && /^[A-Za-z]:$/.test(segment) ? segment : encodeURIComponent(segment)
-    )
-    .join("/");
-  return `file://${encoded}`;
-}
 
 export function App() {
   const appRef = useRef<McpApp | null>(null);
@@ -203,6 +127,15 @@ export function App() {
   const [viewportWidth, setViewportWidth] = useState<number>(() =>
     typeof window !== "undefined" ? window.innerWidth : 1024
   );
+  const [isTouchDevice, setIsTouchDevice] = useState<boolean>(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return false;
+    }
+    return (
+      window.matchMedia("(pointer: coarse)").matches ||
+      window.matchMedia("(hover: none)").matches
+    );
+  });
 
   const [diffCache, setDiffCache] = useState<Record<string, FileDiffResponse>>({});
   const [loadingDiffKey, setLoadingDiffKey] = useState<string | null>(null);
@@ -219,6 +152,8 @@ export function App() {
   const [syncDoneWithStage, setSyncDoneWithStage] = useState<boolean>(false);
   const [autoAdvanceOnDone, setAutoAdvanceOnDone] = useState<boolean>(true);
   const [mobileHand, setMobileHand] = useState<"left" | "right">("right");
+  const [groupReviewsByProject, setGroupReviewsByProject] = useState<boolean>(false);
+  const [showShortcutBadges, setShowShortcutBadges] = useState<boolean>(true);
   const [chapterMenuOpen, setChapterMenuOpen] = useState<boolean>(false);
   const [recentReviews, setRecentReviews] = useState<RecentReviewSummary[]>([]);
   const [detectedRepos, setDetectedRepos] = useState<DetectedRepoSummary[]>([]);
@@ -229,6 +164,11 @@ export function App() {
   );
   const [notesMode, setNotesMode] = useState<NotesMode>("short");
   const [activeHunkIdx, setActiveHunkIdx] = useState<number>(-1);
+  const [cursorRowIdx, setCursorRowIdx] = useState<number | null>(null);
+  const [cursorMode, setCursorMode] = useState<"explicit" | "scroll">("explicit");
+  const cursorModeRef = useRef<"explicit" | "scroll">("explicit");
+  const scrollAnchorTopRef = useRef<number | null>(null);
+  const programmaticScrollUntilRef = useRef<number>(0);
   const [activeHintIdx, setActiveHintIdx] = useState<number>(-1);
   const [hintsExpanded, setHintsExpanded] = useState<boolean>(false);
   const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
@@ -247,16 +187,135 @@ export function App() {
   const [reviewSummaryDraft, setReviewSummaryDraft] = useState("");
   const [submittingReview, setSubmittingReview] = useState(false);
 
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastItem | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const [staleUpdate, setStaleUpdate] = useState<StaleUpdateInfo | null>(null);
+  const dismissedUpdateTokenRef = useRef<string | null>(null);
+  const [agentStatus, setAgentStatus] = useState<AgentStatusBanner | null>(null);
+  const pendingAgentRef = useRef<{ startedAt: number; seenRunning: boolean } | null>(null);
+  const [qaNotifications, setQaNotifications] = useState<QaNotification[]>([]);
+  const prevPayloadRef = useRef<ReviewPayload | null>(null);
+  const lastSeenDiskFpRef = useRef<string | null>(null);
+  const diskDebounceTimerRef = useRef<number | null>(null);
+  const diffCacheRef = useRef<Record<string, FileDiffResponse>>({});
+  const selectedFileRef = useRef<ReviewFileItem | null>(null);
+  const diffScopeRef = useRef<DiffScope>("head");
+  const pendingQaScrollRef = useRef<{ fileKey: string; line: number; text: string } | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => {
-      setToast((prev) => (prev === msg ? null : prev));
-    }, 3200);
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast(null);
+  }, []);
+
+  const showToast = useCallback(
+    (
+      msg: string,
+      options?: { actionLabel?: string; onAction?: () => void; durationMs?: number }
+    ) => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+      const nextToast = {
+        message: msg,
+        actionLabel: options?.actionLabel,
+        onAction: options?.onAction,
+      };
+      setToast(nextToast);
+      const duration = options?.durationMs ?? (options?.onAction ? 6000 : 3200);
+      toastTimerRef.current = window.setTimeout(() => {
+        toastTimerRef.current = null;
+        setToast((prev) => (prev === nextToast ? null : prev));
+      }, duration);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
   }, []);
 
   const applyReviewPayload = useCallback((next: ReviewPayload | null) => {
+    const prev = prevPayloadRef.current;
+    const isSameReview = Boolean(
+      prev && next && !next.empty && prev.reviewKey && prev.reviewKey === next.reviewKey
+    );
+
+    if (isSameReview && prev?.files && next?.files) {
+      const prevQaSigs = new Set<string>();
+      for (const f of prev.files) {
+        for (const h of f.hints ?? []) {
+          if (h.kind === "qa") {
+            prevQaSigs.add(`${f.fileKey}::${h.line}::${h.question || ""}::${h.text}`);
+          }
+        }
+      }
+      const newlyArrived: QaNotification[] = [];
+      for (const f of next.files) {
+        for (const h of f.hints ?? []) {
+          if (h.kind !== "qa") continue;
+          const sig = `${f.fileKey}::${h.line}::${h.question || ""}::${h.text}`;
+          if (!prevQaSigs.has(sig)) {
+            newlyArrived.push({
+              id: `${sig}::${Date.now()}_${newlyArrived.length}`,
+              fileIdx: f.idx,
+              fileKey: f.fileKey,
+              repoId: f.repoId,
+              basename: f.basename,
+              path: f.path,
+              line: h.line,
+              question: h.question,
+              text: h.text,
+              thread: [{ question: h.question, text: h.text }],
+              expanded: false,
+            });
+          }
+        }
+      }
+      if (newlyArrived.length > 0) {
+        pendingAgentRef.current = null;
+        setAgentStatus(null);
+        setQaNotifications((cur) => {
+          const nextList = [...cur];
+          for (const item of newlyArrived) {
+            const matchIdx = nextList.findIndex(
+              (existing) =>
+                existing.fileKey === item.fileKey && existing.line === item.line
+            );
+            if (matchIdx >= 0) {
+              const existing = nextList[matchIdx];
+              const updated: QaNotification = {
+                ...existing,
+                question: item.question,
+                text: item.text,
+                sending: false,
+                thread: [
+                  ...existing.thread,
+                  { question: item.question, text: item.text },
+                ],
+              };
+              nextList.splice(matchIdx, 1);
+              nextList.unshift(updated);
+            } else {
+              nextList.unshift(item);
+            }
+          }
+          return nextList.slice(0, 8);
+        });
+      }
+    } else if (!isSameReview) {
+      setQaNotifications([]);
+    }
+
+    prevPayloadRef.current = next;
+    lastSeenDiskFpRef.current = next?.treeFingerprint || null;
     setLoadingInitial(false);
     setPayload(next);
     if (next?.recentReviews) setRecentReviews(next.recentReviews);
@@ -273,33 +332,78 @@ export function App() {
       if (next.settings.mobileHand === "left" || next.settings.mobileHand === "right") {
         setMobileHand(next.settings.mobileHand);
       }
+      if (typeof next.settings.groupReviewsByProject === "boolean") {
+        setGroupReviewsByProject(next.settings.groupReviewsByProject);
+      }
+      if (typeof next.settings.showShortcutBadges === "boolean") {
+        setShowShortcutBadges(next.settings.showShortcutBadges);
+      }
     }
     const nextStages: Record<string, StageState> = {};
     for (const f of next?.files ?? []) {
       if (f.stageState) nextStages[f.fileKey] = f.stageState;
     }
     setStageStates(nextStages);
-    setDiffCache({});
-    setGapExpansions(new Map());
-    setCommentTarget(null);
-    setEditingCommentId(null);
-    setCommentDraft("");
-    setSettingsOpen(false);
-    setShowLauncher(false);
-    setChapterMenuOpen(false);
-    setActiveHunkIdx(-1);
+    setStaleUpdate(null);
+
+    if (!isSameReview) {
+      setDiffCache({});
+      setGapExpansions(new Map());
+      setCommentTarget(null);
+      setEditingCommentId(null);
+      setCommentDraft("");
+      setSettingsOpen(false);
+      setShowLauncher(false);
+      setChapterMenuOpen(false);
+      setActiveHunkIdx(-1);
+    } else if (prev?.files && next?.files) {
+      const prevByKey = new Map(prev.files.map((f) => [f.fileKey, f]));
+      const changedKeys = new Set<string>();
+      for (const f of next.files) {
+        const oldF = prevByKey.get(f.fileKey);
+        if (
+          !oldF ||
+          oldF.added !== f.added ||
+          oldF.deleted !== f.deleted ||
+          oldF.gitKind !== f.gitKind ||
+          oldF.stageState !== f.stageState
+        ) {
+          changedKeys.add(f.fileKey);
+        }
+      }
+      if (
+        changedKeys.size > 0 ||
+        (prev.treeFingerprint &&
+          next.treeFingerprint &&
+          prev.treeFingerprint !== next.treeFingerprint)
+      ) {
+        const activeKey = selectedFileRef.current?.fileKey;
+        setDiffCache((cur) => {
+          const updated: Record<string, FileDiffResponse> = {};
+          for (const [k, v] of Object.entries(cur)) {
+            const fk = k.split("::").slice(0, -1).join("::");
+            if (changedKeys.size > 0 ? !changedKeys.has(fk) : fk === activeKey) {
+              updated[k] = v;
+            }
+          }
+          return updated;
+        });
+      }
+    }
 
     if (next && !next.empty && (next.files?.length ?? 0) > 0) {
       const nextChapters = next.chapters ?? [];
       const nextFiles = next.files ?? [];
-      setActiveTarget((prev) => {
-        if (prev?.kind === "intro") return prev;
-        if (prev?.kind === "file" && prev.fileIdx < nextFiles.length) return prev;
+      setActiveTarget((prevTarget) => {
+        if (prevTarget?.kind === "intro") return prevTarget;
+        if (prevTarget?.kind === "file" && prevTarget.fileIdx < nextFiles.length) {
+          return prevTarget;
+        }
         if (
-          prev?.kind === "chapter" &&
-          nextChapters.some((c) => c.id === prev.chapterId)
+          prevTarget?.kind === "chapter" &&
+          nextChapters.some((c) => c.id === prevTarget.chapterId)
         ) {
-          return prev;
+          return prevTarget;
         }
         if (typeof window !== "undefined" && window.innerWidth >= 720) {
           return { kind: "intro" };
@@ -322,7 +426,9 @@ export function App() {
     appRef.current = app;
 
     app.ontoolinput = () => {
-      setLoadingInitial(true);
+      if (!prevPayloadRef.current) {
+        setLoadingInitial(true);
+      }
     };
 
     app.ontoolresult = (result) => {
@@ -359,10 +465,37 @@ export function App() {
       ? files[activeTarget.fileIdx]
       : null;
 
+  useEffect(() => {
+    selectedFileRef.current = selectedFile;
+  }, [selectedFile]);
+
+  useEffect(() => {
+    diffScopeRef.current = diffScope;
+  }, [diffScope]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+    const coarseMq = window.matchMedia("(pointer: coarse)");
+    const hoverMq = window.matchMedia("(hover: none)");
+    const onMediaChange = () => {
+      setIsTouchDevice(Boolean(coarseMq.matches || hoverMq.matches));
+    };
+    coarseMq.addEventListener?.("change", onMediaChange);
+    hoverMq.addEventListener?.("change", onMediaChange);
+    return () => {
+      coarseMq.removeEventListener?.("change", onMediaChange);
+      hoverMq.removeEventListener?.("change", onMediaChange);
+    };
+  }, []);
+
   // 3-tier responsive layout:
   // 1) >=720px: show BOTH sidebar & diff pane (Auto picks Split only when diff pane >=700px, else 1-col Unified)
   // 2) <720px: true single-pane mode (either sidebar or diff pane)
+  // 3) Mobile bottom thumb dock: ONLY on touch/mobile devices in single-pane mode (never on zoomed desktop)
   const isDualPane = viewportWidth >= 720;
+  const showMobileDock = !isDualPane && isTouchDevice;
   const effectiveSidebarWidth = Math.max(
     220,
     Math.min(sidebarWidth, Math.floor(viewportWidth * 0.42))
@@ -381,52 +514,20 @@ export function App() {
           : "unified";
 
   useEffect(() => {
-    const reviewKey = payload?.reviewKey;
-    if (!reviewKey) return;
-    const syncState = async () => {
-      const app = appRef.current;
-      if (!app) return;
-      try {
-        const res = await app.callServerTool({
-          name: "get_review_state",
-          arguments: { review_key: reviewKey },
-        });
-        const sc = res?.structuredContent as
-          | { reviewedKeys?: string[]; pendingComments?: PendingComment[] }
-          | undefined;
-        if (sc?.reviewedKeys) {
-          setReviewedKeys(new Set(sc.reviewedKeys));
-        }
-        if (Array.isArray(sc?.pendingComments)) {
-          setPendingComments(sc.pendingComments);
-        }
-      } catch {
-        // Ignore transient sync errors on focus.
-      }
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") {
-        void syncState();
-      }
-    };
-    const onFocus = () => void syncState();
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [payload?.reviewKey]);
+    diffCacheRef.current = diffCache;
+  }, [diffCache]);
 
   const loadDiffForFile = useCallback(
-    async (file: ReviewFileItem, scope: DiffScope, force = false) => {
+    async (file: ReviewFileItem, scope: DiffScope, force = false, silent = false) => {
       const cacheKey = `${file.fileKey}::${scope}`;
-      if (!force && diffCache[cacheKey]) return;
+      if (!force && diffCacheRef.current[cacheKey]) return;
       const app = appRef.current;
       if (!app) return;
 
-      setLoadingDiffKey(cacheKey);
-      setDiffError(null);
+      if (!silent) {
+        setLoadingDiffKey(cacheKey);
+        setDiffError(null);
+      }
       try {
         const res = await app.callServerTool({
           name: "get_file_diff",
@@ -437,19 +538,214 @@ export function App() {
             scope,
           },
         });
-        const sc = res?.structuredContent as FileDiffResponse | undefined;
+        const sc = res?.structuredContent as
+          | (FileDiffResponse & { stageState?: StageState })
+          | undefined;
         if (!sc) {
           throw new Error("Empty diff response from server.");
         }
-        setDiffCache((prev) => ({ ...prev, [cacheKey]: sc }));
+        setDiffCache((prev) => {
+          const existing = prev[cacheKey];
+          if (
+            silent &&
+            existing &&
+            existing.added === sc.added &&
+            existing.deleted === sc.deleted &&
+            existing.rows.length === sc.rows.length &&
+            JSON.stringify(existing.rows) === JSON.stringify(sc.rows)
+          ) {
+            return prev;
+          }
+          return { ...prev, [cacheKey]: sc };
+        });
+        if (sc.stageState) {
+          setStageStates((prev) =>
+            prev[file.fileKey] === sc.stageState
+              ? prev
+              : { ...prev, [file.fileKey]: sc.stageState as StageState }
+          );
+        }
       } catch (err) {
-        setDiffError(err instanceof Error ? err.message : String(err));
+        if (!silent) {
+          setDiffError(err instanceof Error ? err.message : String(err));
+        }
       } finally {
-        setLoadingDiffKey((prev) => (prev === cacheKey ? null : prev));
+        if (!silent) {
+          setLoadingDiffKey((prev) => (prev === cacheKey ? null : prev));
+        }
       }
     },
-    [diffCache]
+    []
   );
+
+  useEffect(() => {
+    const reviewKey = payload?.reviewKey;
+    if (!reviewKey) return;
+    const currentRevision = payload?.revision ?? 1;
+    const currentConvId = payload?.conversationId ?? undefined;
+    const baselineTreeFp = payload?.treeFingerprint || "";
+    const syncState = async () => {
+      const app = appRef.current;
+      if (!app) return;
+      try {
+        const res = await app.callServerTool({
+          name: "get_review_state",
+          arguments: {
+            review_key: reviewKey,
+            ...(currentConvId ? { conversation_id: currentConvId } : {}),
+          },
+        });
+        const sc = res?.structuredContent as
+          | {
+              reviewedKeys?: string[];
+              pendingComments?: PendingComment[];
+              stageByRepo?: Record<string, Record<string, StageState>>;
+              treeFingerprint?: string;
+              agentRunState?: string;
+              latestReviewKey?: string;
+              latestRevision?: number;
+              latestUpdatedAt?: string;
+            }
+          | undefined;
+        if (sc?.reviewedKeys) {
+          setReviewedKeys(new Set(sc.reviewedKeys));
+        }
+        if (Array.isArray(sc?.pendingComments)) {
+          setPendingComments(sc.pendingComments);
+        }
+        if (sc?.stageByRepo && typeof sc.stageByRepo === "object") {
+          setStageStates((prev) => {
+            const next = { ...prev };
+            for (const f of files) {
+              const repoMap = sc.stageByRepo?.[f.repoId];
+              if (repoMap) {
+                next[f.fileKey] = repoMap[f.path] ?? "clean";
+              }
+            }
+            return next;
+          });
+        }
+        const latestKey = (sc?.latestReviewKey || reviewKey).trim();
+        const latestRev = typeof sc?.latestRevision === "number" ? sc.latestRevision : currentRevision;
+        const latestAt = sc?.latestUpdatedAt || "";
+        const isNewerReview = latestKey !== reviewKey || latestRev > currentRevision;
+        const diskFp = (sc?.treeFingerprint || "").trim();
+        const diskChangedSincePayload = Boolean(
+          diskFp && baselineTreeFp && diskFp !== baselineTreeFp
+        );
+        const diskChangedSinceLastCheck = Boolean(
+          diskFp && lastSeenDiskFpRef.current && diskFp !== lastSeenDiskFpRef.current
+        );
+        if (diskFp) {
+          lastSeenDiskFpRef.current = diskFp;
+        }
+        if (diskChangedSinceLastCheck) {
+          if (diskDebounceTimerRef.current !== null) {
+            window.clearTimeout(diskDebounceTimerRef.current);
+          }
+          diskDebounceTimerRef.current = window.setTimeout(() => {
+            diskDebounceTimerRef.current = null;
+            const openFileItem = selectedFileRef.current;
+            const openScope = diffScopeRef.current;
+            const openCacheKey = openFileItem ? `${openFileItem.fileKey}::${openScope}` : "";
+            setDiffCache((cur) => {
+              if (!openCacheKey || !cur[openCacheKey]) return {};
+              return { [openCacheKey]: cur[openCacheKey] };
+            });
+            if (openFileItem) {
+              void loadDiffForFile(openFileItem, openScope, true, true);
+            }
+          }, 4000);
+        }
+        if (isNewerReview) {
+          pendingAgentRef.current = null;
+          setAgentStatus(null);
+          const token = `${latestKey}::${latestRev}::${latestAt}`;
+          if (dismissedUpdateTokenRef.current !== token) {
+            setStaleUpdate({
+              reviewKey: latestKey,
+              revision: latestRev,
+              updatedAt: latestAt,
+              token,
+              reason: "review",
+            });
+          }
+        } else if (diskChangedSincePayload) {
+          if (!diskChangedSinceLastCheck) {
+            const token = `disk::${reviewKey}::${diskFp}`;
+            if (dismissedUpdateTokenRef.current !== token) {
+              setStaleUpdate({
+                reviewKey,
+                revision: currentRevision,
+                updatedAt: latestAt,
+                token,
+                reason: "disk",
+              });
+            }
+          }
+        } else {
+          setStaleUpdate(null);
+        }
+        const pendingAgent = pendingAgentRef.current;
+        if (pendingAgent && !isNewerReview) {
+          const elapsed = Date.now() - pendingAgent.startedAt;
+          const runState = (sc?.agentRunState || "").trim();
+          if (runState === "RUN_STATE_RUNNING") {
+            pendingAgent.seenRunning = true;
+          }
+          if (runState === "RUN_STATE_IDLE" && (pendingAgent.seenRunning || elapsed >= 5000)) {
+            pendingAgentRef.current = null;
+            setAgentStatus({ phase: "finished", text: "Agent finished — check chat" });
+            setQaNotifications((cur) =>
+              cur.some((item) => item.sending)
+                ? cur.map((item) => (item.sending ? { ...item, sending: false } : item))
+                : cur
+            );
+          } else if (elapsed >= 25000) {
+            setAgentStatus((prev) =>
+              prev?.phase === "slow"
+                ? prev
+                : { phase: "slow", text: "Still working — check chat if input is needed" }
+            );
+          }
+        }
+      } catch {
+        // Ignore transient sync errors on focus/poll.
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void syncState();
+      }
+    };
+    const onFocus = () => void syncState();
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    const pollMs = agentStatus && agentStatus.phase !== "finished" ? 3000 : 15000;
+    const pollId = window.setInterval(() => {
+      if (document.visibilityState === "visible" && !showLauncher) {
+        void syncState();
+      }
+    }, pollMs);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.clearInterval(pollId);
+      if (diskDebounceTimerRef.current !== null) {
+        window.clearTimeout(diskDebounceTimerRef.current);
+        diskDebounceTimerRef.current = null;
+      }
+    };
+  }, [
+    agentStatus,
+    files,
+    loadDiffForFile,
+    payload?.conversationId,
+    payload?.reviewKey,
+    payload?.revision,
+    payload?.treeFingerprint,
+    showLauncher,
+  ]);
 
   useEffect(() => {
     if (selectedFile) {
@@ -706,6 +1002,20 @@ export function App() {
     [payload?.reviewKey]
   );
 
+  const toggleGroupReviewsByProject = useCallback(async (nextVal: boolean) => {
+    setGroupReviewsByProject(nextVal);
+    const app = appRef.current;
+    if (!app) return;
+    try {
+      await app.callServerTool({
+        name: "save_settings",
+        arguments: { settings: { groupReviewsByProject: nextVal } },
+      });
+    } catch {
+      // Kept locally for this session.
+    }
+  }, []);
+
   const toggleMobileHand = useCallback(async () => {
     const nextHand: "left" | "right" = mobileHand === "right" ? "left" : "right";
     setMobileHand(nextHand);
@@ -726,8 +1036,8 @@ export function App() {
     setSyncDoneWithStage(nextVal);
     showToast(
       nextVal
-        ? "Sync Done ↔ Git Stage: ON (staged files count as Done)"
-        : "Sync Done ↔ Git Stage: OFF (Done is manual)"
+        ? "Use Git Stage to track Done: ON"
+        : "Use Git Stage to track Done: OFF (Done is manual)"
     );
     const app = appRef.current;
     if (!app) return;
@@ -740,6 +1050,22 @@ export function App() {
       // Optimistic toggle remains active in session.
     }
   }, [showToast, syncDoneWithStage]);
+
+  const toggleShowShortcutBadges = useCallback(async () => {
+    const nextVal = !showShortcutBadges;
+    setShowShortcutBadges(nextVal);
+    showToast(nextVal ? "Shortcut badges: Shown (⇧K)" : "Shortcut badges: Hidden (⇧K)");
+    const app = appRef.current;
+    if (!app) return;
+    try {
+      await app.callServerTool({
+        name: "save_settings",
+        arguments: { settings: { showShortcutBadges: nextVal } },
+      });
+    } catch {
+      // Optimistic toggle remains active in session.
+    }
+  }, [showShortcutBadges, showToast]);
 
   const toggleAutoAdvanceOnDone = useCallback(async () => {
     const nextVal = !autoAdvanceOnDone;
@@ -972,26 +1298,49 @@ export function App() {
     }
   }, [applyReviewPayload, payload?.reviewKey, showToast]);
 
-  const handleRefreshLauncher = useCallback(async () => {
-    const app = appRef.current;
-    if (!app) return;
-    setRefreshing(true);
-    try {
-      const res = await app.callServerTool({
-        name: "open_review_guide",
-        arguments: {},
-      });
-      const sc = res?.structuredContent as ReviewPayload | undefined;
-      if (sc) {
-        applyReviewPayload(sc);
-        showToast("Refreshed saved reviews and workspace repos.");
+  const handleRefreshLauncher = useCallback(
+    async (silent = false) => {
+      const app = appRef.current;
+      if (!app) return;
+      if (!silent) setRefreshing(true);
+      try {
+        const res = await app.callServerTool({
+          name: "get_launcher_data",
+          arguments: {},
+        });
+        const sc = res?.structuredContent as
+          | {
+              recentReviews?: RecentReviewSummary[];
+              detectedRepos?: DetectedRepoSummary[];
+              settings?: { groupReviewsByProject?: boolean };
+            }
+          | undefined;
+        if (sc) {
+          if (sc.recentReviews) setRecentReviews(sc.recentReviews);
+          if (sc.detectedRepos) setDetectedRepos(sc.detectedRepos);
+          if (typeof sc.settings?.groupReviewsByProject === "boolean") {
+            setGroupReviewsByProject(sc.settings.groupReviewsByProject);
+          }
+          if (!silent) showToast("Refreshed saved reviews and workspace repos.");
+        }
+      } catch (err) {
+        if (!silent) {
+          showToast(err instanceof Error ? err.message : "Refresh failed.");
+        }
+      } finally {
+        if (!silent) setRefreshing(false);
       }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "Refresh failed.");
-    } finally {
-      setRefreshing(false);
+    },
+    [showToast]
+  );
+
+  const isLauncherOpen = showLauncher || !payload || Boolean(payload.empty) || files.length === 0;
+
+  useEffect(() => {
+    if (!loadingInitial && isLauncherOpen) {
+      void handleRefreshLauncher(true);
     }
-  }, [applyReviewPayload, showToast]);
+  }, [handleRefreshLauncher, isLauncherOpen, loadingInitial]);
 
   const handleOpenSavedReview = useCallback(
     async (reviewKey: string) => {
@@ -1041,6 +1390,29 @@ export function App() {
     [applyReviewPayload, showToast]
   );
 
+  const handleRestoreSavedReview = useCallback(
+    async (reviewKey: string) => {
+      const app = appRef.current;
+      if (!app) return;
+      try {
+        const res = await app.callServerTool({
+          name: "restore_saved_review",
+          arguments: { review_key: reviewKey },
+        });
+        const sc = res?.structuredContent as
+          | { restored?: boolean; recentReviews?: RecentReviewSummary[] }
+          | undefined;
+        if (sc?.recentReviews) {
+          setRecentReviews(sc.recentReviews);
+        }
+        showToast(sc?.restored ? "Restored saved review." : "Could not restore review.");
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Could not restore review.");
+      }
+    },
+    [showToast]
+  );
+
   const handleDeleteSavedReview = useCallback(
     async (reviewKey: string) => {
       const app = appRef.current;
@@ -1051,17 +1423,36 @@ export function App() {
           arguments: { review_key: reviewKey },
         });
         const sc = res?.structuredContent as
-          | { recentReviews?: RecentReviewSummary[] }
+          | {
+              canUndo?: boolean;
+              deletedTitle?: string;
+              recentReviews?: RecentReviewSummary[];
+            }
           | undefined;
         if (sc?.recentReviews) {
           setRecentReviews(sc.recentReviews);
         }
-        showToast("Removed saved review.");
+        const rawTitle = (sc?.deletedTitle || "").trim();
+        const shortTitle =
+          rawTitle.length > 34 ? `${rawTitle.slice(0, 33).trimEnd()}…` : rawTitle;
+        const msg = shortTitle ? `Removed "${shortTitle}"` : "Removed saved review";
+        if (sc?.canUndo) {
+          showToast(msg, {
+            actionLabel: "Undo",
+            durationMs: 6000,
+            onAction: () => {
+              dismissToast();
+              void handleRestoreSavedReview(reviewKey);
+            },
+          });
+        } else {
+          showToast(`${msg}.`);
+        }
       } catch (err) {
         showToast(err instanceof Error ? err.message : "Could not delete review.");
       }
     },
-    [showToast]
+    [dismissToast, handleRestoreSavedReview, showToast]
   );
 
   const startSidebarResize = useCallback(
@@ -1510,16 +1901,201 @@ export function App() {
     scrollToFindMatch(0);
   }, [findOpen, findQuery, findCaseSensitive, findMatches.length]);
 
-  const scrollToHunkIdx = useCallback((nextIdx: number) => {
-    setActiveHunkIdx(nextIdx);
-    setActiveHintIdx(-1);
-    const container = diffScrollRef.current;
-    if (!container) return;
-    const targetRow = container.querySelector<HTMLElement>(`tr[data-hunk-idx="${nextIdx}"]`);
-    if (targetRow) {
-      targetRow.scrollIntoView({ block: "center", behavior: "smooth" });
+  useEffect(() => {
+    cursorModeRef.current = cursorMode;
+  }, [cursorMode]);
+
+  useEffect(() => {
+    setCursorRowIdx(null);
+    setCursorMode("explicit");
+    scrollAnchorTopRef.current = null;
+  }, [selectedFile?.fileKey, diffScope, payload?.reviewKey]);
+
+  // On touch mobile, once the user scrolls past a small deadzone (>= 24px),
+  // scrolling takes control of the single cursor (clearing any old hunk highlight).
+  useEffect(() => {
+    if (!showMobileDock || !selectedFile || !activeDiff || activeDiff.isBinary || commentTarget) {
+      return;
     }
-  }, []);
+    const scroller = diffScrollRef.current;
+    if (!scroller) return;
+    let rafId = 0;
+    const updateScrollCursor = () => {
+      rafId = 0;
+      if (Date.now() < programmaticScrollUntilRef.current) {
+        scrollAnchorTopRef.current = scroller.scrollTop;
+        return;
+      }
+      if (cursorModeRef.current === "explicit") {
+        if (scrollAnchorTopRef.current === null) {
+          scrollAnchorTopRef.current = scroller.scrollTop;
+          return;
+        }
+        if (Math.abs(scroller.scrollTop - scrollAnchorTopRef.current) < 24) {
+          return;
+        }
+      }
+      const scRect = scroller.getBoundingClientRect();
+      const targetY = scRect.top + scRect.height * 0.45;
+      const rows = scroller.querySelectorAll<HTMLElement>("tr[data-find-rows]");
+      let bestRowIdx: number | null = null;
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i].getBoundingClientRect();
+        if (r.bottom < scRect.top || r.top > scRect.bottom) continue;
+        const mid = (r.top + r.bottom) * 0.5;
+        const dist = Math.abs(mid - targetY);
+        if (dist < bestDist) {
+          bestDist = dist;
+          const attr = rows[i].getAttribute("data-find-rows") || "";
+          const parts = attr.trim().split(/\s+/).map(Number).filter((n) => !Number.isNaN(n));
+          if (parts.length > 0) {
+            bestRowIdx = parts[parts.length - 1];
+          }
+        }
+      }
+      if (bestRowIdx !== null) {
+        setCursorRowIdx(bestRowIdx);
+        setCursorMode("scroll");
+        cursorModeRef.current = "scroll";
+        const hk = rowToHunkMap.get(bestRowIdx);
+        setActiveHunkIdx(hk ? hk.idx : -1);
+      }
+    };
+    const onScroll = () => {
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(updateScrollCursor);
+      }
+    };
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      scroller.removeEventListener("scroll", onScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [activeDiff, commentTarget, rowToHunkMap, selectedFile, showMobileDock]);
+
+  const visibleVisualRows = useMemo(() => {
+    if (!activeDiff) return [] as Array<{ primaryRowIdx: number; rowIndices: number[] }>;
+    const out: Array<{ primaryRowIdx: number; rowIndices: number[] }> = [];
+    for (const seg of activeSegments) {
+      if (seg.kind !== "rows") continue;
+      if (effectiveLayout === "split") {
+        const pairs = buildSplitPairs(activeDiff.rows, seg.start, seg.end);
+        const rowIndexMap = new Map<(typeof activeDiff.rows)[number], number>();
+        for (let rIdx = seg.start; rIdx < seg.end; rIdx++) {
+          rowIndexMap.set(activeDiff.rows[rIdx], rIdx);
+        }
+        for (const pair of pairs) {
+          const lRowIdx = pair.left ? (rowIndexMap.get(pair.left) ?? -1) : -1;
+          const rRowIdx = pair.right ? (rowIndexMap.get(pair.right) ?? -1) : -1;
+          const indices: number[] = [];
+          if (lRowIdx >= 0) indices.push(lRowIdx);
+          if (rRowIdx >= 0 && rRowIdx !== lRowIdx) indices.push(rRowIdx);
+          if (indices.length > 0) {
+            out.push({
+              primaryRowIdx: rRowIdx >= 0 ? rRowIdx : lRowIdx,
+              rowIndices: indices,
+            });
+          }
+        }
+      } else {
+        for (let i = seg.start; i < seg.end; i++) {
+          out.push({ primaryRowIdx: i, rowIndices: [i] });
+        }
+      }
+    }
+    return out;
+  }, [activeDiff, activeSegments, effectiveLayout]);
+
+  const moveLineCursor = useCallback(
+    (delta: number) => {
+      if (visibleVisualRows.length === 0) return;
+      let nextPos: number;
+      if (cursorRowIdx === null) {
+        const anchor =
+          activeHunkIdx >= 0 && activeHunkIdx < hunkStartRowIndices.length
+            ? hunkStartRowIndices[activeHunkIdx]
+            : null;
+        const anchorPos =
+          anchor !== null
+            ? visibleVisualRows.findIndex((vr) => vr.rowIndices.includes(anchor))
+            : -1;
+        if (anchorPos >= 0) {
+          nextPos = Math.max(
+            0,
+            Math.min(
+              visibleVisualRows.length - 1,
+              Math.abs(delta) > 1 ? anchorPos + delta : anchorPos
+            )
+          );
+        } else {
+          nextPos =
+            delta > 0
+              ? Math.min(visibleVisualRows.length - 1, Math.max(0, delta - 1))
+              : Math.max(0, visibleVisualRows.length + delta);
+        }
+      } else {
+        const curPos = visibleVisualRows.findIndex((vr) =>
+          vr.rowIndices.includes(cursorRowIdx)
+        );
+        if (curPos === -1) {
+          const fallbackPos = visibleVisualRows.findIndex(
+            (vr) => vr.primaryRowIdx >= cursorRowIdx
+          );
+          const basePos = fallbackPos === -1 ? visibleVisualRows.length - 1 : fallbackPos;
+          nextPos = Math.max(0, Math.min(visibleVisualRows.length - 1, basePos + delta));
+        } else {
+          nextPos = Math.max(0, Math.min(visibleVisualRows.length - 1, curPos + delta));
+        }
+      }
+      const nextVisual = visibleVisualRows[nextPos];
+      const nextRow = nextVisual.primaryRowIdx;
+      setCursorRowIdx(nextRow);
+      setCursorMode("explicit");
+      cursorModeRef.current = "explicit";
+      const containingHunk =
+        nextVisual.rowIndices
+          .map((idx) => rowToHunkMap.get(idx))
+          .find((hk) => hk !== undefined) ?? null;
+      if (containingHunk) {
+        setActiveHunkIdx(containingHunk.idx);
+      }
+      requestAnimationFrame(() => {
+        const container = diffScrollRef.current;
+        if (!container) return;
+        const rowEl = container.querySelector<HTMLElement>(`tr[data-find-rows~="${nextRow}"]`);
+        if (rowEl) {
+          rowEl.scrollIntoView({
+            block: Math.abs(delta) > 1 ? "center" : "nearest",
+            behavior: "auto",
+          });
+        }
+      });
+    },
+    [activeHunkIdx, cursorRowIdx, hunkStartRowIndices, rowToHunkMap, visibleVisualRows]
+  );
+
+  const scrollToHunkIdx = useCallback(
+    (nextIdx: number) => {
+      setActiveHunkIdx(nextIdx);
+      setActiveHintIdx(-1);
+      const startRow = hunkStartRowIndices[nextIdx];
+      if (startRow !== undefined) {
+        setCursorRowIdx(startRow);
+        setCursorMode("explicit");
+        cursorModeRef.current = "explicit";
+        scrollAnchorTopRef.current = null;
+      }
+      programmaticScrollUntilRef.current = Date.now() + 550;
+      const container = diffScrollRef.current;
+      if (!container) return;
+      const targetRow = container.querySelector<HTMLElement>(`tr[data-hunk-idx="${nextIdx}"]`);
+      if (targetRow) {
+        targetRow.scrollIntoView({ block: "center", behavior: "smooth" });
+      }
+    },
+    [hunkStartRowIndices]
+  );
 
   const focusHint = useCallback(
     (nextIdx: number) => {
@@ -1528,6 +2104,11 @@ export function App() {
         ((nextIdx % resolvedHints.length) + resolvedHints.length) % resolvedHints.length;
       const hint = resolvedHints[wrapped];
       setActiveHintIdx(wrapped);
+      setCursorRowIdx(hint.rowIdx);
+      setCursorMode("explicit");
+      cursorModeRef.current = "explicit";
+      scrollAnchorTopRef.current = null;
+      programmaticScrollUntilRef.current = Date.now() + 550;
 
       const containingHunk =
         rowToHunkMap.get(hint.rowIdx) ??
@@ -1557,6 +2138,45 @@ export function App() {
     [activeSegments, hunks, resolvedHints, rowToHunkMap]
   );
 
+  useEffect(() => {
+    const pending = pendingQaScrollRef.current;
+    if (!pending || !selectedFile || selectedFile.fileKey !== pending.fileKey || !activeDiff) {
+      return;
+    }
+    const matchHint =
+      resolvedHints.find((h) => h.kind === "qa" && h.text === pending.text) ??
+      resolvedHints.find((h) => h.kind === "qa" && h.line === pending.line);
+    pendingQaScrollRef.current = null;
+    if (matchHint) {
+      focusHint(matchHint.hintIdx);
+    }
+  }, [activeDiff, focusHint, resolvedHints, selectedFile]);
+
+  const handleJumpToQaNotification = useCallback(
+    (qa: QaNotification) => {
+      const targetFile =
+        files.find((f) => f.fileKey === qa.fileKey) ?? files[qa.fileIdx];
+      if (!targetFile) return;
+      pendingQaScrollRef.current = {
+        fileKey: targetFile.fileKey,
+        line: qa.line,
+        text: qa.text,
+      };
+      if (selectedFile?.fileKey === targetFile.fileKey && activeDiff) {
+        const matchHint =
+          resolvedHints.find((h) => h.kind === "qa" && h.text === qa.text) ??
+          resolvedHints.find((h) => h.kind === "qa" && h.line === qa.line);
+        if (matchHint) {
+          pendingQaScrollRef.current = null;
+          focusHint(matchHint.hintIdx);
+        }
+      } else {
+        openFile(targetFile.idx);
+      }
+    },
+    [activeDiff, files, focusHint, openFile, resolvedHints, selectedFile?.fileKey]
+  );
+
   const jumpToHint = useCallback(
     (delta: 1 | -1) => {
       if (resolvedHints.length === 0) {
@@ -1567,31 +2187,57 @@ export function App() {
         focusHint(activeHintIdx + delta);
         return;
       }
-      if (activeHunkIdx >= 0 && hunks[activeHunkIdx]) {
-        const curHunk = hunks[activeHunkIdx];
+      const anchorRow =
+        cursorRowIdx !== null
+          ? cursorRowIdx
+          : activeHunkIdx >= 0 && hunks[activeHunkIdx]
+            ? delta > 0
+              ? hunks[activeHunkIdx].startRow
+              : hunks[activeHunkIdx].endRow
+            : null;
+      if (anchorRow !== null) {
         if (delta > 0) {
-          const fromHunk = resolvedHints.findIndex((h) => h.rowIdx >= curHunk.startRow);
-          focusHint(fromHunk >= 0 ? fromHunk : 0);
+          const fromAnchor = resolvedHints.findIndex((h) => h.rowIdx >= anchorRow);
+          focusHint(fromAnchor >= 0 ? fromAnchor : 0);
         } else {
-          let fromHunk = -1;
+          let fromAnchor = -1;
           for (let i = resolvedHints.length - 1; i >= 0; i--) {
-            if (resolvedHints[i].rowIdx <= curHunk.endRow) {
-              fromHunk = i;
+            if (resolvedHints[i].rowIdx <= anchorRow) {
+              fromAnchor = i;
               break;
             }
           }
-          focusHint(fromHunk >= 0 ? fromHunk : resolvedHints.length - 1);
+          focusHint(fromAnchor >= 0 ? fromAnchor : resolvedHints.length - 1);
         }
         return;
       }
       focusHint(delta > 0 ? 0 : resolvedHints.length - 1);
     },
-    [activeHintIdx, activeHunkIdx, focusHint, hunks, resolvedHints, showToast]
+    [activeHintIdx, activeHunkIdx, cursorRowIdx, focusHint, hunks, resolvedHints, showToast]
   );
 
   const jumpToHunk = useCallback(
     (delta: 1 | -1) => {
       if (hunkCount === 0) return;
+      if (cursorRowIdx !== null) {
+        const curHunk = rowToHunkMap.get(cursorRowIdx);
+        if (delta > 0) {
+          const afterRow = curHunk ? curHunk.endRow - 1 : cursorRowIdx;
+          const next = hunks.find((h) => h.startRow > afterRow);
+          scrollToHunkIdx(next ? next.idx : 0);
+        } else {
+          const beforeRow = curHunk ? curHunk.startRow : cursorRowIdx;
+          let prevIdx = -1;
+          for (let i = hunks.length - 1; i >= 0; i--) {
+            if (hunks[i].startRow < beforeRow && hunks[i].idx !== curHunk?.idx) {
+              prevIdx = hunks[i].idx;
+              break;
+            }
+          }
+          scrollToHunkIdx(prevIdx >= 0 ? prevIdx : hunkCount - 1);
+        }
+        return;
+      }
       const nextIdx =
         activeHunkIdx < 0
           ? delta > 0
@@ -1600,7 +2246,7 @@ export function App() {
           : (activeHunkIdx + delta + hunkCount) % hunkCount;
       scrollToHunkIdx(nextIdx);
     },
-    [activeHunkIdx, hunkCount, scrollToHunkIdx]
+    [activeHunkIdx, cursorRowIdx, hunkCount, hunks, rowToHunkMap, scrollToHunkIdx]
   );
 
   const jumpToRelevantHunk = useCallback(
@@ -1608,6 +2254,28 @@ export function App() {
       if (hunkCount === 0) return;
       if (relevantHunkIndices.length === 0) {
         showToast("No relevant changes in this file (mechanical only).");
+        return;
+      }
+      if (cursorRowIdx !== null) {
+        const curHunk = rowToHunkMap.get(cursorRowIdx);
+        if (delta > 0) {
+          const afterRow = curHunk ? curHunk.endRow - 1 : cursorRowIdx;
+          const next = relevantHunkIndices.find((idx) => hunks[idx].startRow > afterRow);
+          scrollToHunkIdx(next !== undefined ? next : relevantHunkIndices[0]);
+        } else {
+          const beforeRow = curHunk ? curHunk.startRow : cursorRowIdx;
+          let prevIdx: number | undefined;
+          for (let i = relevantHunkIndices.length - 1; i >= 0; i--) {
+            const idx = relevantHunkIndices[i];
+            if (hunks[idx].startRow < beforeRow && idx !== curHunk?.idx) {
+              prevIdx = idx;
+              break;
+            }
+          }
+          scrollToHunkIdx(
+            prevIdx !== undefined ? prevIdx : relevantHunkIndices[relevantHunkIndices.length - 1]
+          );
+        }
         return;
       }
       let nextIdx: number;
@@ -1628,15 +2296,27 @@ export function App() {
       }
       scrollToHunkIdx(nextIdx);
     },
-    [activeHunkIdx, hunkCount, relevantHunkIndices, scrollToHunkIdx, showToast]
+    [
+      activeHunkIdx,
+      cursorRowIdx,
+      hunkCount,
+      hunks,
+      relevantHunkIndices,
+      rowToHunkMap,
+      scrollToHunkIdx,
+      showToast,
+    ]
   );
 
   const expandAroundFocusedHunk = useCallback(
     (direction: "above" | "below", expandAll: boolean) => {
       if (!selectedFile || !activeDiff || showWholeFile) return;
+      const cursorHunk = cursorRowIdx !== null ? rowToHunkMap.get(cursorRowIdx) : undefined;
       const targetHunk =
-        activeHunkIdx >= 0 && activeHunkIdx < hunks.length ? hunks[activeHunkIdx] : hunks[0];
-      if (!targetHunk) return;
+        cursorHunk ??
+        (activeHunkIdx >= 0 && activeHunkIdx < hunks.length ? hunks[activeHunkIdx] : hunks[0]);
+      const anchorStart = targetHunk ? targetHunk.startRow : (cursorRowIdx ?? 0);
+      const anchorEnd = targetHunk ? targetHunk.endRow : (cursorRowIdx ?? 0) + 1;
 
       const gaps = activeSegments.filter(
         (seg): seg is Extract<DiffSegment, { kind: "gap" }> => seg.kind === "gap"
@@ -1646,49 +2326,178 @@ export function App() {
       if (direction === "above") {
         let candidate: Extract<DiffSegment, { kind: "gap" }> | null = null;
         for (const g of gaps) {
-          if (g.end <= targetHunk.startRow) candidate = g;
+          if (g.end <= anchorStart) candidate = g;
         }
         if (candidate) {
           expandGap(candidate.gapKey, expandAll ? "all" : "bottom");
         }
       } else {
-        const candidate = gaps.find((g) => g.start >= targetHunk.endRow);
+        const candidate = gaps.find((g) => g.start >= anchorEnd);
         if (candidate) {
           expandGap(candidate.gapKey, expandAll ? "all" : "top");
         }
       }
     },
-    [activeDiff, activeHunkIdx, activeSegments, expandGap, hunks, selectedFile, showWholeFile]
+    [
+      activeDiff,
+      activeHunkIdx,
+      activeSegments,
+      cursorRowIdx,
+      expandGap,
+      hunks,
+      rowToHunkMap,
+      selectedFile,
+      showWholeFile,
+    ]
   );
 
   const openCommentOnLine = useCallback(
-    (file: ReviewFileItem, line: number, side: "old" | "new", snippet?: string) => {
+    (
+      file: ReviewFileItem,
+      line: number,
+      side: "old" | "new",
+      snippet?: string,
+      mode: "comment" | "ask" = "comment"
+    ) => {
       setEditingCommentId(null);
       setCommentDraft("");
       setCommentTarget({
         fileKey: file.fileKey,
+        repoId: file.repoId,
         path: file.path,
         line,
         side,
         codeSnippet: snippet,
+        mode,
       });
     },
     []
   );
 
-  const openCommentOnFocusedHunk = useCallback(() => {
-    if (!selectedFile || !activeDiff || activeDiff.rows.length === 0) return;
-    const rowIdx =
-      activeHunkIdx >= 0 && activeHunkIdx < hunkStartRowIndices.length
-        ? hunkStartRowIndices[activeHunkIdx]
-        : (hunkStartRowIndices[0] ?? 0);
-    const row = activeDiff.rows[rowIdx];
-    if (!row) return;
-    const [, oldN, newN, text] = row;
-    const side: "old" | "new" = newN !== null ? "new" : "old";
-    const line = newN ?? oldN ?? 1;
-    openCommentOnLine(selectedFile, line, side, text);
-  }, [activeDiff, activeHunkIdx, hunkStartRowIndices, openCommentOnLine, selectedFile]);
+  const openCommentOnFocusedHunk = useCallback(
+    (mode: "comment" | "ask" = "comment") => {
+      if (!selectedFile || !activeDiff || activeDiff.rows.length === 0) return;
+      const rowIdx =
+        cursorRowIdx !== null && cursorRowIdx >= 0 && cursorRowIdx < activeDiff.rows.length
+          ? cursorRowIdx
+          : activeHunkIdx >= 0 && activeHunkIdx < hunkStartRowIndices.length
+            ? hunkStartRowIndices[activeHunkIdx]
+            : (hunkStartRowIndices[0] ?? 0);
+      const row = activeDiff.rows[rowIdx];
+      if (!row) return;
+      const [, oldN, newN, text] = row;
+      const side: "old" | "new" = newN !== null ? "new" : "old";
+      const line = newN ?? oldN ?? 1;
+      setCursorRowIdx(rowIdx);
+      setCursorMode("explicit");
+      openCommentOnLine(selectedFile, line, side, text, mode);
+    },
+    [activeDiff, activeHunkIdx, cursorRowIdx, hunkStartRowIndices, openCommentOnLine, selectedFile]
+  );
+
+  const handleAskWhy = useCallback(async () => {
+    if (!commentTarget || !selectedFile) return;
+    const text = formatAskWhyMessage({
+      repo: commentTarget.repoId || selectedFile.repoId,
+      path: commentTarget.path,
+      line: commentTarget.line,
+      side: commentTarget.side,
+      question: commentDraft,
+      codeSnippet: commentTarget.codeSnippet,
+      reviewKey: payload?.reviewKey,
+    });
+    const app = appRef.current;
+    if (!app || !canMessage) {
+      const ok = await copyTextToClipboard(text);
+      showToast(ok ? "Q&A prompt copied to clipboard." : "Could not copy Q&A prompt.");
+      setCommentTarget(null);
+      setCommentDraft("");
+      return;
+    }
+    setSendingComment(true);
+    try {
+      await app.sendMessage({
+        role: "user",
+        content: [{ type: "text", text }],
+      });
+      setCommentTarget(null);
+      setCommentDraft("");
+      pendingAgentRef.current = { startedAt: Date.now(), seenRunning: false };
+      setAgentStatus({ phase: "running", text: "Agent working…" });
+      showToast("Asked agent — explanation will appear inline once patched.");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not send question.");
+    } finally {
+      setSendingComment(false);
+    }
+  }, [
+    canMessage,
+    commentDraft,
+    commentTarget,
+    copyTextToClipboard,
+    payload?.reviewKey,
+    selectedFile,
+    showToast,
+  ]);
+
+  const handleFollowUpQa = useCallback(
+    async (qa: QaNotification, question: string) => {
+      const cleanQ = question.trim();
+      if (!cleanQ) return;
+      const text = formatAskWhyMessage({
+        repo: qa.repoId,
+        path: qa.path,
+        line: qa.line,
+        side: "new",
+        question: cleanQ,
+        previousAnswer: qa.text,
+        reviewKey: payload?.reviewKey,
+      });
+      const app = appRef.current;
+      if (!app || !canMessage) {
+        const ok = await copyTextToClipboard(text);
+        showToast(ok ? "Follow-up prompt copied to clipboard." : "Could not copy prompt.");
+        return;
+      }
+      setQaNotifications((cur) =>
+        cur.map((item) => (item.id === qa.id ? { ...item, sending: true } : item))
+      );
+      try {
+        await app.sendMessage({
+          role: "user",
+          content: [{ type: "text", text }],
+        });
+        pendingAgentRef.current = { startedAt: Date.now(), seenRunning: false };
+        setAgentStatus({ phase: "running", text: "Agent working…" });
+        showToast("Follow-up sent — answer will update this card.");
+      } catch (err) {
+        setQaNotifications((cur) =>
+          cur.map((item) => (item.id === qa.id ? { ...item, sending: false } : item))
+        );
+        showToast(err instanceof Error ? err.message : "Could not send follow-up.");
+      }
+    },
+    [canMessage, copyTextToClipboard, payload?.reviewKey, showToast]
+  );
+
+  const handleAddCommentFromQa = useCallback(
+    async (qa: QaNotification, body: string) => {
+      const cleanBody = body.trim();
+      if (!cleanBody) return;
+      const newComment: PendingComment = {
+        id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        fileKey: qa.fileKey,
+        path: qa.path,
+        line: qa.line,
+        side: "new",
+        body: cleanBody,
+        createdAt: new Date().toISOString(),
+      };
+      await persistPendingComments([...pendingComments, newComment]);
+      showToast(`Added comment on ${qa.basename}:${qa.line}`);
+    },
+    [pendingComments, persistPendingComments, showToast]
+  );
 
   const handleToggleStageSelected = useCallback(() => {
     if (!selectedFile || stagingBusy) return;
@@ -1738,6 +2547,11 @@ export function App() {
         }
         if (settingsOpen) {
           setSettingsOpen(false);
+          return;
+        }
+        if (activeHintIdx >= 0 || hintsExpanded) {
+          setActiveHintIdx(-1);
+          setHintsExpanded(false);
           return;
         }
         if (!isDualPane && activeTarget !== null) {
@@ -1793,30 +2607,62 @@ export function App() {
       if (shortcutsOpen || submitModalOpen) return;
 
       const scroller = diffScrollRef.current;
+      if (e.key === " " && scroller && tag !== "BUTTON" && tag !== "A") {
+        e.preventDefault();
+        const dir = e.shiftKey ? -1 : 1;
+        if (selectedFile && activeDiff && !activeDiff.isBinary && visibleVisualRows.length > 0) {
+          const pageLines = Math.max(10, Math.floor(scroller.clientHeight / 22) - 2);
+          moveLineCursor(dir * pageLines);
+        } else {
+          scroller.scrollBy({
+            top: dir * Math.max(200, Math.floor(scroller.clientHeight * 0.85)),
+            behavior: "auto",
+          });
+        }
+        return;
+      }
       if (e.key === "ArrowDown" && scroller) {
         e.preventDefault();
-        scroller.scrollBy({ top: 72, behavior: "auto" });
+        if (selectedFile && activeDiff && !activeDiff.isBinary && visibleVisualRows.length > 0) {
+          moveLineCursor(1);
+        } else {
+          scroller.scrollBy({ top: 72, behavior: "auto" });
+        }
         return;
       }
       if (e.key === "ArrowUp" && scroller) {
         e.preventDefault();
-        scroller.scrollBy({ top: -72, behavior: "auto" });
+        if (selectedFile && activeDiff && !activeDiff.isBinary && visibleVisualRows.length > 0) {
+          moveLineCursor(-1);
+        } else {
+          scroller.scrollBy({ top: -72, behavior: "auto" });
+        }
         return;
       }
       if (e.key === "PageDown" && scroller) {
         e.preventDefault();
-        scroller.scrollBy({
-          top: Math.max(200, Math.floor(scroller.clientHeight * 0.85)),
-          behavior: "auto",
-        });
+        if (selectedFile && activeDiff && !activeDiff.isBinary && visibleVisualRows.length > 0) {
+          const pageLines = Math.max(10, Math.floor(scroller.clientHeight / 22) - 2);
+          moveLineCursor(pageLines);
+        } else {
+          scroller.scrollBy({
+            top: Math.max(200, Math.floor(scroller.clientHeight * 0.85)),
+            behavior: "auto",
+          });
+        }
         return;
       }
       if (e.key === "PageUp" && scroller) {
         e.preventDefault();
-        scroller.scrollBy({
-          top: -Math.max(200, Math.floor(scroller.clientHeight * 0.85)),
-          behavior: "auto",
-        });
+        if (selectedFile && activeDiff && !activeDiff.isBinary && visibleVisualRows.length > 0) {
+          const pageLines = Math.max(10, Math.floor(scroller.clientHeight / 22) - 2);
+          moveLineCursor(-pageLines);
+        } else {
+          scroller.scrollBy({
+            top: -Math.max(200, Math.floor(scroller.clientHeight * 0.85)),
+            behavior: "auto",
+          });
+        }
         return;
       }
       if (e.key === "ArrowRight" && !wrapLines && diffTableWrapRef.current) {
@@ -1830,6 +2676,11 @@ export function App() {
         return;
       }
 
+      if (e.shiftKey && e.key === "K") {
+        e.preventDefault();
+        void toggleShowShortcutBadges();
+        return;
+      }
       if (e.shiftKey && e.key === "S") {
         e.preventDefault();
         setSubmitModalOpen(true);
@@ -1898,21 +2749,46 @@ export function App() {
             return !v;
           });
         }
-      } else if (key === "d" && selectedFile) {
+      } else if (key === "d") {
+        if (selectedFile) {
+          e.preventDefault();
+          void toggleReviewed(selectedFile);
+        } else if (
+          activeTarget?.kind === "chapter" ||
+          activeTarget?.kind === "intro"
+        ) {
+          e.preventDefault();
+          stepWalkthrough(1);
+        }
+      } else if (key === "w" && scroller) {
         e.preventDefault();
-        void toggleReviewed(selectedFile);
-      } else if (key === "s" && selectedFile) {
+        if (selectedFile && activeDiff && !activeDiff.isBinary && visibleVisualRows.length > 0) {
+          moveLineCursor(-1);
+        } else {
+          scroller.scrollBy({ top: -72, behavior: "auto" });
+        }
+      } else if (key === "s" && scroller) {
+        e.preventDefault();
+        if (selectedFile && activeDiff && !activeDiff.isBinary && visibleVisualRows.length > 0) {
+          moveLineCursor(1);
+        } else {
+          scroller.scrollBy({ top: 72, behavior: "auto" });
+        }
+      } else if (key === "x" && selectedFile) {
         e.preventDefault();
         handleToggleStageSelected();
       } else if (key === "c" && selectedFile) {
         e.preventDefault();
-        openCommentOnFocusedHunk();
+        openCommentOnFocusedHunk("comment");
+      } else if (key === "a" && selectedFile) {
+        e.preventDefault();
+        openCommentOnFocusedHunk("ask");
       } else if (key === "u" && selectedFile) {
         e.preventDefault();
         setActiveHunkIdx(-1);
         setDiffScope((prev) => (prev === "unstaged" ? "head" : "unstaged"));
       } else if (
-        key === "w" &&
+        key === "f" &&
         activeDiff &&
         activeDiff.gitKind !== "NEW" &&
         activeDiff.gitKind !== "CLEAN"
@@ -1948,6 +2824,7 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [
     activeDiff,
+    activeHintIdx,
     activeTarget,
     chapterMenuOpen,
     commentTarget,
@@ -1955,12 +2832,14 @@ export function App() {
     files.length,
     findOpen,
     handleToggleStageSelected,
+    hintsExpanded,
     isDualPane,
     jumpToCurrentOverview,
     jumpToHint,
     jumpToHunk,
     jumpToRelevantHunk,
     jumpToNextUndone,
+    moveLineCursor,
     navigateToTarget,
     openCommentOnFocusedHunk,
     payload,
@@ -1972,6 +2851,8 @@ export function App() {
     showToast,
     showWholeFile,
     sidebarCollapsed,
+    toggleShowShortcutBadges,
+    visibleVisualRows.length,
     stepChapter,
     stepWalkthrough,
     submitModalOpen,
@@ -1994,130 +2875,26 @@ export function App() {
 
   if (showLauncher || !payload || payload.empty || files.length === 0) {
     return (
-      <div className="app-shell launcher-shell">
-        {toast && (
-          <div className="toast-pill" role="status" aria-live="polite">
-            {toast}
-          </div>
-        )}
-        <div className="launcher-wrap">
-          <div className="launcher-inner">
-            <div className="launcher-hero">
-              <div className="row-between" style={{ gap: 8 }}>
-                <div className="title-main">Code Review Viewer</div>
-                <div className="row-nowrap" style={{ gap: 6 }}>
-                  {hasActiveReview && (
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => setShowLauncher(false)}
-                      title="Back to current review (Esc)"
-                    >
-                      <IconChevronLeft size={13} /> Back
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn-subtle"
-                    disabled={refreshing || switchingReview}
-                    onClick={() => void handleRefreshLauncher()}
-                    title="Refresh saved reviews and workspace repos"
-                  >
-                    <IconRefresh size={13} />
-                    {refreshing ? "Refreshing…" : "Refresh"}
-                  </button>
-                </div>
-              </div>
-              <p className="subtitle" style={{ margin: 0 }}>
-                {canMessage
-                  ? "No review guide has been generated for this conversation yet. Generate one below so chapters and reasoning match this chat — or pick a saved review."
-                  : "Pick a saved review session below, or ask your agent to prepare a code review in any conversation."}
-              </p>
-              {payload?.error && <p className="stat-del">{payload.error}</p>}
-              {canMessage && (
-                <div className="row-wrap" style={{ marginTop: 4 }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={switchingReview}
-                    onClick={handleRequestGuideFromAgent}
-                    title="Ask the agent to generate a structured review guide for this conversation"
-                  >
-                    Generate Review Guide for This Conversation
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {detectedRepos.length > 0 && (
-              <section className="launcher-section">
-                <div className="group-label">Live Workspace Diffs (No LLM Wait)</div>
-                {detectedRepos.map((repo) => (
-                  <div key={repo.path} className="launcher-card">
-                    <div style={{ minWidth: 0 }}>
-                      <div className="file-name truncate">
-                        {repo.name} <span className="badge">{repo.branch}</span>
-                      </div>
-                      <div className="subtitle truncate">
-                        {repo.dirtyCount} uncommitted file{repo.dirtyCount === 1 ? "" : "s"} ·{" "}
-                        {repo.path}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-subtle"
-                      disabled={switchingReview || repo.dirtyCount === 0}
-                      onClick={() => void handleOpenRawRepo(repo.path)}
-                      title={
-                        repo.dirtyCount === 0
-                          ? "No uncommitted changes in this repository"
-                          : `Open live uncommitted diff for ${repo.name}`
-                      }
-                    >
-                      {repo.dirtyCount === 0 ? "Clean" : "Open diff"}
-                    </button>
-                  </div>
-                ))}
-              </section>
-            )}
-
-            {recentReviews.length > 0 && (
-              <section className="launcher-section">
-                <div className="group-label">Recent Reviews ({recentReviews.length})</div>
-                {recentReviews.map((rev) => (
-                  <div key={rev.reviewKey} className="launcher-card">
-                    <button
-                      type="button"
-                      className="launcher-card-main"
-                      disabled={switchingReview}
-                      onClick={() => void handleOpenSavedReview(rev.reviewKey)}
-                      title={`Open saved review: ${rev.title}`}
-                    >
-                      <div className="file-name truncate">{rev.title}</div>
-                      <div className="subtitle truncate">
-                        {rev.repos.map((r) => `${r.name}@${r.branch}`).join(", ")} ·{" "}
-                        {rev.totals.files} files ·{" "}
-                        <span className="stat-add">+{rev.totals.added}</span>{" "}
-                        <span className="stat-del">-{rev.totals.deleted}</span>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      onClick={() => void handleDeleteSavedReview(rev.reviewKey)}
-                      title="Remove from history"
-                      aria-label="Remove from history"
-                    >
-                      <IconClose size={12} />
-                    </button>
-                  </div>
-                ))}
-              </section>
-            )}
-          </div>
-        </div>
-        {renderAppFooter("launcher")}
-      </div>
+      <LauncherView
+        toast={toast}
+        hasActiveReview={hasActiveReview}
+        activeReviewKey={payload?.reviewKey}
+        canMessage={canMessage}
+        refreshing={refreshing}
+        switchingReview={switchingReview}
+        error={payload?.error}
+        detectedRepos={detectedRepos}
+        recentReviews={recentReviews}
+        groupReviewsByProject={groupReviewsByProject}
+        onBack={() => setShowLauncher(false)}
+        onRefresh={() => void handleRefreshLauncher()}
+        onRequestGuideFromAgent={handleRequestGuideFromAgent}
+        onOpenRawRepo={(repoPath) => void handleOpenRawRepo(repoPath)}
+        onOpenSavedReview={(reviewKey) => void handleOpenSavedReview(reviewKey)}
+        onDeleteSavedReview={(reviewKey) => void handleDeleteSavedReview(reviewKey)}
+        onToggleGroupByProject={(grouped) => void toggleGroupReviewsByProject(grouped)}
+        footer={renderAppFooter("launcher")}
+      />
     );
   }
 
@@ -2243,267 +3020,12 @@ export function App() {
       );
     });
 
-  const renderGapRow = (
-    seg: Extract<DiffSegment, { kind: "gap" }>,
-    colSpan: number
-  ): React.ReactNode => {
-    const count = seg.end - seg.start;
-    const showStepButtons = count > GAP_UNFOLD_STEP;
-    return (
-      <tr key={seg.gapKey} className="gap-row">
-        <td colSpan={colSpan}>
-          <div className="gap-controls">
-            {showStepButtons && !seg.atFileStart && (
-              <button
-                type="button"
-                className="gap-btn"
-                onClick={() => expandGap(seg.gapKey, "top")}
-                title={`Unfold ${GAP_UNFOLD_STEP} lines below previous change (Shift+↓)`}
-              >
-                ↓ {GAP_UNFOLD_STEP}
-              </button>
-            )}
-            <button
-              type="button"
-              className="gap-btn"
-              onClick={() => expandGap(seg.gapKey, "all")}
-              title={`Show all ${count} hidden lines (Cmd/Ctrl+Shift+↑/↓)`}
-            >
-              ↕ Show {count} unchanged line{count === 1 ? "" : "s"}
-            </button>
-            {showStepButtons && !seg.atFileEnd && (
-              <button
-                type="button"
-                className="gap-btn"
-                onClick={() => expandGap(seg.gapKey, "bottom")}
-                title={`Unfold ${GAP_UNFOLD_STEP} lines above next change (Shift+↑)`}
-              >
-                ↑ {GAP_UNFOLD_STEP}
-              </button>
-            )}
-          </div>
-        </td>
-      </tr>
-    );
-  };
-
-  const renderInlineHintRows = (
-    hints: ResolvedHint[],
-    colSpan: number
-  ): React.ReactNode =>
-    hints
-      .filter((h) => hintsExpanded || activeHintIdx === h.hintIdx)
-      .map((h) => {
-        const isActive = activeHintIdx === h.hintIdx;
-        return (
-          <tr
-            key={`hint-${h.hintIdx}`}
-            data-hint-callout={h.hintIdx}
-            className={`hint-callout-row ${h.kind === "skip" ? "hint-callout-row-skip" : ""} ${
-              isActive ? "hint-callout-row-active" : ""
-            }`}
-          >
-            <td colSpan={colSpan}>
-              <div className="hint-callout-body">
-                <div className="hint-callout-main">
-                  <span
-                    className={`hint-callout-badge ${
-                      h.kind === "skip" ? "hint-callout-badge-skip" : ""
-                    }`}
-                  >
-                    {h.kind === "skip" ? "Skip" : "Focus"}
-                  </span>
-                  <span>{h.text}</span>
-                </div>
-                <div className="row-nowrap" style={{ flexShrink: 0, gap: 2 }}>
-                  {resolvedHints.length > 1 && (
-                    <button
-                      type="button"
-                      className="btn"
-                      style={{ height: 22, padding: "0 7px", fontSize: 11 }}
-                      onClick={() => jumpToHint(1)}
-                      title="Next hint (h)"
-                    >
-                      Next (h)
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    onClick={() => {
-                      if (hintsExpanded) {
-                        setHintsExpanded(false);
-                      }
-                      setActiveHintIdx(-1);
-                    }}
-                    title="Hide hints (i)"
-                    aria-label="Hide hint"
-                  >
-                    <IconClose size={11} />
-                  </button>
-                </div>
-              </div>
-            </td>
-          </tr>
-        );
-      });
-
-  const renderInlinePendingComments = (
-    comments: PendingComment[],
-    colSpan: number
-  ): React.ReactNode =>
-    comments.map((c) => (
-      <tr key={`pending-${c.id}`} className="pending-comment-row">
-        <td colSpan={colSpan}>
-          <div className="pending-comment-card">
-            <div className="row-between">
-              <div className="row-wrap" style={{ gap: 5 }}>
-                <span className="badge badge-comment">Pending</span>
-                <span className="subtitle" style={{ margin: 0 }}>
-                  Line {c.line} ({c.side})
-                </span>
-              </div>
-              <div className="row-nowrap" style={{ gap: 2 }}>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    setEditingCommentId(c.id);
-                    setCommentDraft(c.body);
-                    setCommentTarget({
-                      fileKey: c.fileKey,
-                      path: c.path,
-                      line: c.line,
-                      side: c.side,
-                      codeSnippet: c.codeSnippet,
-                    });
-                  }}
-                >
-                  Edit
-                </button>
-                {canMessage && (
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={sendingComment}
-                    onClick={() => void handleSendSingleNow(c)}
-                    title="Send only this comment immediately to chat"
-                  >
-                    Send now
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={() => void handleDeletePendingComment(c.id)}
-                  title="Delete pending comment"
-                  aria-label="Delete comment"
-                >
-                  <IconClose size={12} />
-                </button>
-              </div>
-            </div>
-            <p className="pending-comment-body">{c.body}</p>
-          </div>
-        </td>
-      </tr>
-    ));
-
-  const renderCommentComposerRow = (colSpan: number): React.ReactNode => {
-    if (!commentTarget) return null;
-    return (
-      <tr className="comment-row">
-        <td colSpan={colSpan}>
-          <div className="comment-box">
-            <div className="subtitle" style={{ margin: 0 }}>
-              {editingCommentId ? "Edit comment on" : "Comment on"}{" "}
-              <strong>
-                {commentTarget.path}:{commentTarget.line}
-              </strong>{" "}
-              ({commentTarget.side})
-            </div>
-            <textarea
-              className="comment-input"
-              value={commentDraft}
-              onChange={(e) => setCommentDraft(e.target.value)}
-              onKeyDown={(e) => {
-                const isInstantPush =
-                  ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === "Enter") ||
-                  (e.altKey && e.key === "Enter");
-                if (isInstantPush && !editingCommentId && commentDraft.trim()) {
-                  e.preventDefault();
-                  void handleSendSingleNow({
-                    path: commentTarget.path,
-                    line: commentTarget.line,
-                    side: commentTarget.side,
-                    body: commentDraft,
-                    codeSnippet: commentTarget.codeSnippet,
-                  });
-                } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key === "Enter") {
-                  e.preventDefault();
-                  void handleAddToReview();
-                }
-              }}
-              placeholder={`Write review comment… (${MOD_ADD_LABEL} add · ${MOD_SEND_LABEL} send now)`}
-              autoFocus
-            />
-            <div className="row-nowrap" style={{ gap: 6 }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={!commentDraft.trim()}
-                onClick={() => void handleAddToReview()}
-                title={`Add to pending review batch (${MOD_ADD_LABEL})`}
-              >
-                {editingCommentId ? "Update comment" : "Add to review"}
-                <kbd className="btn-kbd btn-kbd-primary">{MOD_ADD_LABEL}</kbd>
-              </button>
-              {!editingCommentId && (
-                <button
-                  type="button"
-                  className="btn btn-subtle"
-                  disabled={sendingComment || !commentDraft.trim()}
-                  onClick={() =>
-                    void handleSendSingleNow({
-                      path: commentTarget.path,
-                      line: commentTarget.line,
-                      side: commentTarget.side,
-                      body: commentDraft,
-                      codeSnippet: commentTarget.codeSnippet,
-                    })
-                  }
-                  title={
-                    canMessage
-                      ? `Send this single comment right away (${MOD_SEND_LABEL} or Alt+Enter)`
-                      : `Copy formatted comment (${MOD_SEND_LABEL})`
-                  }
-                >
-                  {sendingComment ? "Sending…" : canMessage ? "Send now" : "Copy"}
-                  {!sendingComment && <kbd className="btn-kbd">{MOD_SEND_LABEL}</kbd>}
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn"
-                onClick={() => {
-                  setCommentTarget(null);
-                  setEditingCommentId(null);
-                  setCommentDraft("");
-                }}
-                title="Cancel comment (Esc)"
-              >
-                Cancel
-                <kbd className="btn-kbd">Esc</kbd>
-              </button>
-            </div>
-          </div>
-        </td>
-      </tr>
-    );
-  };
-
   return (
-    <div className="app-shell">
+    <div
+      className={`app-shell${showShortcutBadges ? "" : " hide-kbds"}${
+        showMobileDock ? " has-mobile-dock" : ""
+      }`}
+    >
       {/* LEFT SIDEBAR: FULL TREE / CHAPTERS */}
       <aside
         className={`guide-pane ${showGuidePane ? "" : "hidden-pane"}`}
@@ -2542,7 +3064,7 @@ export function App() {
               onClick={() => setSettingsOpen((v) => !v)}
               title={
                 syncDoneWithStage
-                  ? "Settings (Sync Done ↔ Git Stage: ON)"
+                  ? "Settings (Use Git Stage to track Done: ON)"
                   : "Settings"
               }
               aria-label="Settings"
@@ -2569,7 +3091,7 @@ export function App() {
               >
                 <IconSidebarLeft />
               </button>
-            ) : (
+            ) : !showMobileDock ? (
               <button
                 type="button"
                 className="btn"
@@ -2581,7 +3103,7 @@ export function App() {
               >
                 Review <IconChevronRight size={13} />
               </button>
-            )}
+            ) : null}
           </div>
         </div>
 
@@ -2720,7 +3242,7 @@ export function App() {
               }}
             >
               <div style={{ minWidth: 0 }}>
-                <div className="file-name">Sync Done ↔ Git Stage</div>
+                <div className="file-name">Use Git Stage to track Done</div>
                 <p className="subtitle" style={{ marginTop: 2 }}>
                   Marking Done stages the file, unmarking unstages it, and already-staged files
                   automatically count as Done.
@@ -2751,6 +3273,29 @@ export function App() {
                 </p>
               </div>
               <div className={`switch-track ${autoAdvanceOnDone ? "switch-track-on" : ""}`}>
+                <div className="switch-thumb" />
+              </div>
+            </div>
+            <div
+              className="setting-row"
+              role="switch"
+              aria-checked={showShortcutBadges}
+              tabIndex={0}
+              onClick={() => void toggleShowShortcutBadges()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  void toggleShowShortcutBadges();
+                }
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div className="file-name">Show shortcut badges (⇧K)</div>
+                <p className="subtitle" style={{ marginTop: 2 }}>
+                  Display inline keyboard shortcut badges on desktop buttons and folded diff controls.
+                </p>
+              </div>
+              <div className={`switch-track ${showShortcutBadges ? "switch-track-on" : ""}`}>
                 <div className="switch-thumb" />
               </div>
             </div>
@@ -2901,6 +3446,7 @@ export function App() {
                         className={`btn ${isOverviewActive ? "btn-active" : ""}`}
                         style={{ height: 22, padding: "0 7px", fontSize: 11 }}
                         onClick={() => openChapterOverview(ch.id)}
+                        title="Open chapter overview (o)"
                       >
                         Overview
                       </button>
@@ -2934,6 +3480,27 @@ export function App() {
             <div className="empty-state">No files match the current filter.</div>
           )}
         </div>
+
+        {showMobileDock && activeTarget === null && (
+          <SidebarMobileDock
+            mobileHand={mobileHand}
+            viewMode={viewMode}
+            canToggleExpandAll={canToggleExpandAll}
+            isAllCollapsed={isAllCollapsed}
+            searchActive={Boolean(search.trim())}
+            onGoToReview={() => {
+              const target = lastActiveTargetRef.current ?? { kind: "intro" };
+              navigateToTarget(target);
+            }}
+            onToggleHand={() => void toggleMobileHand()}
+            onToggleExpandAll={handleToggleExpandCollapseAll}
+            onToggleViewMode={() => {
+              const nextMode = viewMode === "tree" ? "chapters" : "tree";
+              setViewMode(nextMode);
+              showToast(nextMode === "tree" ? "Sidebar: File tree" : "Sidebar: Chapters");
+            }}
+          />
+        )}
       </aside>
 
       {isDualPane && !sidebarCollapsed && (
@@ -2953,13 +3520,20 @@ export function App() {
         <header className="stepper-header">
           <div className="stepper-topbar">
             <div className="stepper-left">
-              {isDualPane && sidebarCollapsed && (
+              {(isDualPane ? sidebarCollapsed : !showMobileDock) && (
                 <button
                   type="button"
                   className="icon-btn"
-                  onClick={() => setSidebarCollapsed(false)}
-                  title="Expand sidebar (b)"
-                  aria-label="Expand sidebar"
+                  onClick={() => {
+                    if (isDualPane) {
+                      setSidebarCollapsed(false);
+                    } else {
+                      lastActiveTargetRef.current = activeTarget;
+                      setActiveTarget(null);
+                    }
+                  }}
+                  title={isDualPane ? "Expand sidebar (b)" : "Show files & chapters (b)"}
+                  aria-label={isDualPane ? "Expand sidebar" : "Show files & chapters"}
                 >
                   <IconSidebarLeft />
                 </button>
@@ -2995,7 +3569,7 @@ export function App() {
                 </>
               )}
 
-              {isDualPane && (
+              {!showMobileDock && (
                 <>
                   <span className="toolbar-sep" />
 
@@ -3033,7 +3607,7 @@ export function App() {
             </div>
 
             <div className="row-nowrap" style={{ flexShrink: 0, gap: 4 }}>
-              {isDualPane && selectedFile && (
+              {!showMobileDock && selectedFile && (
                 <>
                   <button
                     type="button"
@@ -3049,7 +3623,7 @@ export function App() {
                     title={
                       syncDoneWithStage
                         ? selectedStageState === "partial"
-                          ? "Stage remaining unstaged changes & mark done (d)"
+                          ? "Mark remaining changes done & stage (d)"
                           : effectiveDoneKeys.has(selectedFile.fileKey)
                             ? "Unmark done & unstage (d)"
                             : "Mark done & stage (d)"
@@ -3058,8 +3632,9 @@ export function App() {
                   >
                     {effectiveDoneKeys.has(selectedFile.fileKey) && <IconCheck size={12} />}
                     {syncDoneWithStage && selectedStageState === "partial"
-                      ? "Stage rest"
+                      ? "Done •"
                       : "Done"}
+                    <kbd className="btn-kbd desktop-kbd">d</kbd>
                   </button>
                   {!syncDoneWithStage && selectedStageState === "unstaged" && (
                     <button
@@ -3067,9 +3642,10 @@ export function App() {
                       className="btn btn-subtle"
                       disabled={stagingBusy}
                       onClick={() => void runStageAction("stage", [selectedFile], false)}
-                      title="Stage file (s)"
+                      title="Stage file (x)"
                     >
                       Stage
+                      <kbd className="btn-kbd desktop-kbd">x</kbd>
                     </button>
                   )}
                   {!syncDoneWithStage && selectedStageState === "staged" && (
@@ -3078,9 +3654,10 @@ export function App() {
                       className="btn btn-staged"
                       disabled={stagingBusy}
                       onClick={() => void runStageAction("unstage", [selectedFile], false)}
-                      title="Click to unstage (s)"
+                      title="Click to unstage (x)"
                     >
                       <IconCheck size={12} /> Staged
+                      <kbd className="btn-kbd desktop-kbd">x</kbd>
                     </button>
                   )}
                   {!syncDoneWithStage && selectedStageState === "partial" && (
@@ -3089,9 +3666,10 @@ export function App() {
                       className="btn btn-partial"
                       disabled={stagingBusy}
                       onClick={() => void runStageAction("stage", [selectedFile], true)}
-                      title="Stage remaining unstaged changes (s)"
+                      title="Stage remaining unstaged changes (x)"
                     >
                       Stage rest
+                      <kbd className="btn-kbd desktop-kbd">x</kbd>
                     </button>
                   )}
                 </>
@@ -3105,6 +3683,13 @@ export function App() {
               >
                 <IconComment size={13} />
                 {pendingComments.length > 0 ? `Submit (${pendingComments.length})` : "0"}
+                <kbd
+                  className={`btn-kbd desktop-kbd ${
+                    pendingComments.length > 0 ? "btn-kbd-primary" : ""
+                  }`}
+                >
+                  ⇧S
+                </kbd>
               </button>
 
               <button
@@ -3408,10 +3993,11 @@ export function App() {
                       className={`btn ${showWholeFile ? "btn-active" : ""}`}
                       disabled={activeDiff?.gitKind === "NEW" || activeDiff?.gitKind === "CLEAN"}
                       onClick={() => setShowWholeFile((v) => !v)}
-                      title="Toggle Whole file (w)"
+                      title="Toggle Whole file (f)"
                     >
                       <IconFileFull size={13} />
                       {activeDiff?.gitKind === "NEW" ? "New" : "Full"}
+                      <kbd className="btn-kbd desktop-kbd">f</kbd>
                     </button>
                     <button
                       type="button"
@@ -3425,13 +4011,13 @@ export function App() {
                     <button
                       type="button"
                       className="icon-btn"
-                      onClick={openCommentOnFocusedHunk}
+                      onClick={() => openCommentOnFocusedHunk("comment")}
                       title="Add comment on current change (c)"
                       aria-label="Add comment"
                     >
                       <IconPlus />
                     </button>
-                    {isDualPane && (
+                    {!showMobileDock && (
                       <button
                         type="button"
                         className="icon-btn"
@@ -3478,12 +4064,6 @@ export function App() {
             </div>
           )}
         </header>
-
-        {toast && (
-          <div className="toast-pill" role="status" aria-live="polite">
-            {toast}
-          </div>
-        )}
 
         {findOpen && selectedFile && activeDiff && !activeDiff.isBinary && (
           <div className="diff-find-bar" role="search" aria-label="Find in file diff">
@@ -3613,6 +4193,7 @@ export function App() {
                     <span className="stat-del">-{selectedFile.deleted}</span>
                   </>
                 )}
+                {hasAnyNotes && <kbd className="btn-kbd desktop-kbd">r</kbd>}
               </span>
             </button>
             {notesMode !== "hidden" && hasAnyNotes && (
@@ -3630,6 +4211,7 @@ export function App() {
                           title="Show detailed review note (Shift+R)"
                         >
                           More
+                          <kbd className="btn-kbd desktop-kbd">⇧R</kbd>
                         </button>
                       </>
                     )}
@@ -3647,6 +4229,7 @@ export function App() {
                       title="Open full chapter overview (o)"
                     >
                       {currentChapterGroup.chapter.title}
+                      <kbd className="btn-kbd desktop-kbd">o</kbd>
                     </button>{" "}
                     — {currentChapterGroup.chapter.goal}
                     {shortText && (
@@ -3659,6 +4242,7 @@ export function App() {
                           title="Collapse to short summary (Shift+R)"
                         >
                           Less
+                          <kbd className="btn-kbd desktop-kbd">⇧R</kbd>
                         </button>
                       </>
                     )}
@@ -3745,596 +4329,193 @@ export function App() {
                 )}
               </div>
             ) : activeDiff ? (
-              <div ref={diffTableWrapRef} className="diff-table-wrap">
-                {activeDiff.truncated && (
-                  <div className="notice-bar">
-                    Large file truncated at 6,000 lines / 512 KB for fast rendering.
-                  </div>
-                )}
-
-                {effectiveLayout === "split" && activeDiff.gitKind === "MOD" ? (
-                  <table className="diff-table diff-table-split">
-                    <colgroup>
-                      <col style={{ width: 42 }} />
-                      <col style={{ width: "calc(50% - 42px)" }} />
-                      <col style={{ width: 42 }} />
-                      <col style={{ width: "calc(50% - 42px)" }} />
-                    </colgroup>
-                    <tbody>
-                      {activeSegments.map((seg, sIdx) => {
-                        if (seg.kind === "gap") {
-                          return renderGapRow(seg, 4);
-                        }
-
-                        const pairs = buildSplitPairs(activeDiff.rows, seg.start, seg.end);
-                        const wrapCls = wrapLines ? "code-wrap" : "code-nowrap";
-
-                        const rowIndexMap = new Map<(typeof activeDiff.rows)[number], number>();
-                        for (let rIdx = seg.start; rIdx < seg.end; rIdx++) {
-                          rowIndexMap.set(activeDiff.rows[rIdx], rIdx);
-                        }
-
-                        return pairs.map((pair, pIdx) => {
-                          const l = pair.left;
-                          const r = pair.right;
-                          const lRowIdx = l ? (rowIndexMap.get(l) ?? -1) : -1;
-                          const rRowIdx = r ? (rowIndexMap.get(r) ?? -1) : -1;
-                          const lHtmlRaw = l ? (highlightedRows[lRowIdx] ?? "") : "";
-                          const rHtmlRaw = r ? (highlightedRows[rRowIdx] ?? "") : "";
-                          const lHtml =
-                            findOpen && findQuery && matchedRowSet.has(lRowIdx)
-                              ? applyFindMarksToHtml(
-                                  lHtmlRaw,
-                                  findQuery,
-                                  findCaseSensitive,
-                                  activeFindMatch?.rowIdx === lRowIdx
-                                    ? activeFindMatch.occurrenceInRow
-                                    : null
-                                )
-                              : lHtmlRaw;
-                          const rHtml =
-                            findOpen && findQuery && matchedRowSet.has(rRowIdx)
-                              ? applyFindMarksToHtml(
-                                  rHtmlRaw,
-                                  findQuery,
-                                  findCaseSensitive,
-                                  activeFindMatch?.rowIdx === rRowIdx
-                                    ? activeFindMatch.occurrenceInRow
-                                    : null
-                                )
-                              : rHtmlRaw;
-                          const findRowsAttr = [lRowIdx, rRowIdx]
-                            .filter((n) => n >= 0)
-                            .join(" ");
-                          const hunkIdx =
-                            hunkStartMap.get(lRowIdx) ?? hunkStartMap.get(rRowIdx);
-                          const rowHunk =
-                            rowToHunkMap.get(lRowIdx) ?? rowToHunkMap.get(rRowIdx);
-                          const isMech = Boolean(rowHunk && !rowHunk.isRelevant);
-                          const splitRowCls = [
-                            hunkIdx !== undefined && hunkIdx === activeHunkIdx
-                              ? "hunk-row-active"
-                              : "",
-                            isMech && rowHunk ? `diff-row-mech diff-row-mech-${rowHunk.category}` : "",
-                          ]
-                            .filter(Boolean)
-                            .join(" ");
-                          const isCommentOpen =
-                            commentTarget &&
-                            commentTarget.fileKey === selectedFile.fileKey &&
-                            ((commentTarget.side === "old" && l && l[1] === commentTarget.line) ||
-                              (commentTarget.side === "new" && r && r[2] === commentTarget.line));
-
-                          const rowPending = selectedFileComments.filter(
-                            (c) =>
-                              (c.side === "old" && l && l[1] === c.line) ||
-                              (c.side === "new" && r && r[2] === c.line)
-                          );
-
-                          const rowHints = [
-                            ...(lRowIdx >= 0 ? (hintsByRowMap.get(lRowIdx) ?? []) : []),
-                            ...(rRowIdx >= 0 && rRowIdx !== lRowIdx
-                              ? (hintsByRowMap.get(rRowIdx) ?? [])
-                              : []),
-                          ];
-                          const primaryHint = rowHints[0];
-
-                          return (
-                            <React.Fragment key={`${sIdx}-${pIdx}`}>
-                              <tr
-                                data-hunk-idx={hunkIdx}
-                                data-find-rows={findRowsAttr || undefined}
-                                className={splitRowCls || undefined}
-                              >
-                                <td
-                                  className={`diff-num ${
-                                    l ? (l[0] === "d" ? "num-del" : "") : "cell-empty"
-                                  } ${l?.[1] ? "diff-num-clickable" : ""}`}
-                                  title={l?.[1] ? "Click to comment on old line" : undefined}
-                                  onClick={() => {
-                                    if (l?.[1]) {
-                                      openCommentOnLine(selectedFile, l[1], "old", l[3]);
-                                    }
-                                  }}
-                                >
-                                  {l?.[1] ?? ""}
-                                </td>
-                                <td
-                                  className={`diff-code diff-split-divider ${wrapCls} ${
-                                    l ? (l[0] === "d" ? "row-del" : "") : "cell-empty"
-                                  }`}
-                                  dangerouslySetInnerHTML={l ? { __html: lHtml } : undefined}
-                                />
-                                <td
-                                  className={`diff-num ${
-                                    r ? (r[0] === "a" ? "num-add" : "") : "cell-empty"
-                                  } ${r?.[2] ? "diff-num-clickable" : ""}`}
-                                  title={r?.[2] ? "Click to comment on new line" : undefined}
-                                  onClick={() => {
-                                    if (r?.[2]) {
-                                      openCommentOnLine(selectedFile, r[2], "new", r[3]);
-                                    }
-                                  }}
-                                >
-                                  {r?.[2] ?? ""}
-                                </td>
-                                <td
-                                  className={`diff-code ${wrapCls} ${
-                                    r ? (r[0] === "a" ? "row-add" : "") : "cell-empty"
-                                  }`}
-                                >
-                                  {r && <span dangerouslySetInnerHTML={{ __html: rHtml }} />}
-                                  {primaryHint ? (
-                                    <button
-                                      type="button"
-                                      className={`hint-pill-btn ${
-                                        primaryHint.kind === "skip" ? "hint-pill-skip" : ""
-                                      }`}
-                                      onClick={() =>
-                                        activeHintIdx === primaryHint.hintIdx && !hintsExpanded
-                                          ? setActiveHintIdx(-1)
-                                          : focusHint(primaryHint.hintIdx)
-                                      }
-                                      title={`${primaryHint.kind === "skip" ? "Skip" : "Focus"} hint (i / h): ${primaryHint.text}`}
-                                    >
-                                      <IconHint size={10} />
-                                      {primaryHint.kind === "skip" ? "skip" : "hint"}
-                                    </button>
-                                  ) : (
-                                    hunkIdx !== undefined &&
-                                    isMech &&
-                                    rowHunk && (
-                                      <span
-                                        className={`hunk-tag hunk-tag-${rowHunk.category}`}
-                                        title={rowHunk.detail ?? rowHunk.label}
-                                      >
-                                        {rowHunk.label}
-                                      </span>
-                                    )
-                                  )}
-                                </td>
-                              </tr>
-                              {rowHints.length > 0 && renderInlineHintRows(rowHints, 4)}
-                              {rowPending.length > 0 &&
-                                renderInlinePendingComments(rowPending, 4)}
-                              {isCommentOpen && renderCommentComposerRow(4)}
-                            </React.Fragment>
-                          );
-                        });
-                      })}
-                    </tbody>
-                  </table>
-                ) : (
-                  <table className="diff-table">
-                    <tbody>
-                      {activeSegments.map((seg, sIdx) => {
-                        if (seg.kind === "gap") {
-                          return renderGapRow(seg, 3);
-                        }
-
-                        const wrapCls = wrapLines ? "code-wrap" : "code-nowrap";
-                        const slice = activeDiff.rows.slice(seg.start, seg.end);
-                        return slice.map((row, rIdx) => {
-                          const absIdx = seg.start + rIdx;
-                          const [t, oldN, newN, text] = row;
-                          const rowHtmlRaw = highlightedRows[absIdx] ?? "";
-                          const rowHtml =
-                            findOpen && findQuery && matchedRowSet.has(absIdx)
-                              ? applyFindMarksToHtml(
-                                  rowHtmlRaw,
-                                  findQuery,
-                                  findCaseSensitive,
-                                  activeFindMatch?.rowIdx === absIdx
-                                    ? activeFindMatch.occurrenceInRow
-                                    : null
-                                )
-                              : rowHtmlRaw;
-                          const hunkIdx = hunkStartMap.get(absIdx);
-                          const rowHunk = rowToHunkMap.get(absIdx);
-                          const isMech = Boolean(rowHunk && !rowHunk.isRelevant);
-                          const rowCls = [
-                            t === "a" ? "row-add" : t === "d" ? "row-del" : "",
-                            hunkIdx !== undefined && hunkIdx === activeHunkIdx
-                              ? "hunk-row-active"
-                              : "",
-                            isMech && rowHunk ? `diff-row-mech diff-row-mech-${rowHunk.category}` : "",
-                          ]
-                            .filter(Boolean)
-                            .join(" ");
-                          const numCls = t === "a" ? "num-add" : t === "d" ? "num-del" : "";
-                          const signCls = t === "a" ? "sign-add" : t === "d" ? "sign-del" : "";
-                          const sign = t === "a" ? "+" : t === "d" ? "-" : " ";
-                          const isCommentOpen =
-                            commentTarget &&
-                            commentTarget.fileKey === selectedFile.fileKey &&
-                            ((commentTarget.side === "old" && oldN === commentTarget.line) ||
-                              (commentTarget.side === "new" && newN === commentTarget.line));
-
-                          const rowPending = selectedFileComments.filter(
-                            (c) =>
-                              (c.side === "old" && oldN === c.line) ||
-                              (c.side === "new" && newN === c.line)
-                          );
-
-                          const rowHints = hintsByRowMap.get(absIdx) ?? [];
-                          const primaryHint = rowHints[0];
-
-                          return (
-                            <React.Fragment key={`${sIdx}-${rIdx}`}>
-                              <tr
-                                className={rowCls || undefined}
-                                data-hunk-idx={hunkIdx}
-                                data-find-rows={String(absIdx)}
-                              >
-                                <td
-                                  className={`diff-num ${numCls} ${
-                                    oldN ? "diff-num-clickable" : ""
-                                  }`}
-                                  title={oldN ? "Click to comment on old line" : undefined}
-                                  onClick={() => {
-                                    if (oldN) {
-                                      openCommentOnLine(selectedFile, oldN, "old", text);
-                                    }
-                                  }}
-                                >
-                                  {oldN ?? ""}
-                                </td>
-                                <td
-                                  className={`diff-num ${numCls} ${
-                                    newN ? "diff-num-clickable" : ""
-                                  }`}
-                                  title={newN ? "Click to comment on new line" : undefined}
-                                  onClick={() => {
-                                    if (newN) {
-                                      openCommentOnLine(selectedFile, newN, "new", text);
-                                    }
-                                  }}
-                                >
-                                  {newN ?? ""}
-                                </td>
-                                <td className={`diff-code ${wrapCls}`}>
-                                  <span className={`diff-sign ${signCls}`}>{sign}</span>
-                                  <span dangerouslySetInnerHTML={{ __html: rowHtml }} />
-                                  {primaryHint ? (
-                                    <button
-                                      type="button"
-                                      className={`hint-pill-btn ${
-                                        primaryHint.kind === "skip" ? "hint-pill-skip" : ""
-                                      }`}
-                                      onClick={() =>
-                                        activeHintIdx === primaryHint.hintIdx && !hintsExpanded
-                                          ? setActiveHintIdx(-1)
-                                          : focusHint(primaryHint.hintIdx)
-                                      }
-                                      title={`${primaryHint.kind === "skip" ? "Skip" : "Focus"} hint (i / h): ${primaryHint.text}`}
-                                    >
-                                      <IconHint size={10} />
-                                      {primaryHint.kind === "skip" ? "skip" : "hint"}
-                                    </button>
-                                  ) : (
-                                    hunkIdx !== undefined &&
-                                    isMech &&
-                                    rowHunk && (
-                                      <span
-                                        className={`hunk-tag hunk-tag-${rowHunk.category}`}
-                                        title={rowHunk.detail ?? rowHunk.label}
-                                      >
-                                        {rowHunk.label}
-                                      </span>
-                                    )
-                                  )}
-                                </td>
-                              </tr>
-                              {rowHints.length > 0 && renderInlineHintRows(rowHints, 3)}
-                              {rowPending.length > 0 &&
-                                renderInlinePendingComments(rowPending, 3)}
-                              {isCommentOpen && renderCommentComposerRow(3)}
-                            </React.Fragment>
-                          );
-                        });
-                      })}
-                    </tbody>
-                  </table>
-                )}
-              </div>
+              <DiffTable
+                selectedFile={selectedFile}
+                activeDiff={activeDiff}
+                effectiveLayout={effectiveLayout}
+                wrapLines={wrapLines}
+                activeSegments={activeSegments}
+                highlightedRows={highlightedRows}
+                hunkStartMap={hunkStartMap}
+                rowToHunkMap={rowToHunkMap}
+                activeHunkIdx={activeHunkIdx}
+                cursorRowIdx={cursorRowIdx}
+                cursorSubtle={cursorMode === "scroll"}
+                hintsByRowMap={hintsByRowMap}
+                resolvedHintsCount={resolvedHints.length}
+                hintsExpanded={hintsExpanded}
+                activeHintIdx={activeHintIdx}
+                findOpen={findOpen}
+                findQuery={findQuery}
+                findCaseSensitive={findCaseSensitive}
+                matchedRowSet={matchedRowSet}
+                activeFindMatch={activeFindMatch}
+                selectedFileComments={selectedFileComments}
+                commentTarget={commentTarget}
+                editingCommentId={editingCommentId}
+                commentDraft={commentDraft}
+                sendingComment={sendingComment}
+                canMessage={canMessage}
+                tableWrapRef={diffTableWrapRef}
+                onExpandGap={expandGap}
+                onFocusHint={focusHint}
+                onJumpHint={jumpToHint}
+                onDismissHints={() => {
+                  if (hintsExpanded) setHintsExpanded(false);
+                  setActiveHintIdx(-1);
+                }}
+                onClearActiveHint={() => setActiveHintIdx(-1)}
+                onSelectRow={(rowIdx, hunkIdx) => {
+                  setCursorRowIdx(rowIdx);
+                  setCursorMode("explicit");
+                  cursorModeRef.current = "explicit";
+                  scrollAnchorTopRef.current = diffScrollRef.current?.scrollTop ?? null;
+                  setActiveHunkIdx(hunkIdx !== undefined ? hunkIdx : -1);
+                }}
+                onOpenCommentOnLine={openCommentOnLine}
+                onEditPendingComment={(c) => {
+                  setEditingCommentId(c.id);
+                  setCommentDraft(c.body);
+                  setCommentTarget({
+                    fileKey: c.fileKey,
+                    path: c.path,
+                    line: c.line,
+                    side: c.side,
+                    codeSnippet: c.codeSnippet,
+                  });
+                }}
+                onSendSingleNow={(c) => void handleSendSingleNow(c)}
+                onDeletePendingComment={(id) => void handleDeletePendingComment(id)}
+                onCommentDraftChange={setCommentDraft}
+                onAddToReview={() => void handleAddToReview()}
+                onAskWhy={() => void handleAskWhy()}
+                onSwitchComposerMode={(mode) =>
+                  setCommentTarget((prev) => (prev ? { ...prev, mode } : prev))
+                }
+                onCancelComment={() => {
+                  setCommentTarget(null);
+                  setEditingCommentId(null);
+                  setCommentDraft("");
+                }}
+              />
             ) : null}
           </div>
         )}
 
-        {!isDualPane &&
+        {showMobileDock &&
           activeTarget !== null &&
           !commentTarget &&
           !submitModalOpen &&
           !shortcutsOpen && (
-            <nav
-              className={`mobile-dock ${mobileHand === "left" ? "mobile-dock-left" : "mobile-dock-right"}`}
-              aria-label="One-handed mobile review controls"
-            >
-              <div className="mobile-dock-primary">
-                {selectedFile ? (
-                  <>
-                    {hunkCount > 0 && (
-                      <div className="mobile-dock-cluster">
-                        <button
-                          type="button"
-                          className="mobile-thumb-btn"
-                          onClick={() =>
-                            mechanicalCount > 0 && relevantHunkIndices.length > 0
-                              ? jumpToRelevantHunk(-1)
-                              : jumpToHunk(-1)
-                          }
-                          title={
-                            mechanicalCount > 0 && relevantHunkIndices.length > 0
-                              ? "Previous relevant change"
-                              : "Previous change"
-                          }
-                          aria-label="Previous change"
-                        >
-                          <IconChevronUp size={19} />
-                        </button>
-                        <span className="hunk-counter">
-                          {mechanicalCount > 0 && relevantHunkIndices.length > 0
-                            ? `${relevantHunkIndices.length}`
-                            : `${hunkCount}`}
-                        </span>
-                        <button
-                          type="button"
-                          className="mobile-thumb-btn"
-                          onClick={() =>
-                            mechanicalCount > 0 && relevantHunkIndices.length > 0
-                              ? jumpToRelevantHunk(1)
-                              : jumpToHunk(1)
-                          }
-                          title={
-                            mechanicalCount > 0 && relevantHunkIndices.length > 0
-                              ? "Next relevant change"
-                              : "Next change"
-                          }
-                          aria-label="Next change"
-                        >
-                          <IconChevronDown size={19} />
-                        </button>
-                      </div>
-                    )}
-
-                    {resolvedHints.length > 0 && (
-                      <button
-                        type="button"
-                        className="mobile-thumb-btn icon-btn-hint"
-                        onClick={() => jumpToHint(1)}
-                        title="Jump to next review hint (h)"
-                        aria-label="Next review hint"
-                      >
-                        <IconHint size={19} />
-                        <span className="mobile-thumb-badge">
-                          {activeHintIdx >= 0
-                            ? `${activeHintIdx + 1}/${resolvedHints.length}`
-                            : resolvedHints.length}
-                        </span>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      className={`mobile-thumb-btn ${
-                        notesMode === "detailed"
-                          ? "icon-btn-active icon-btn-notes-detailed"
-                          : notesMode === "short"
-                            ? "icon-btn-active"
-                            : ""
-                      }`}
-                      onClick={() =>
-                        setNotesMode((m) =>
-                          m === "hidden" ? "short" : m === "short" ? "detailed" : "hidden"
-                        )
-                      }
-                      title={`Review notes: ${notesMode} (tap to cycle hidden → short → detailed)`}
-                      aria-label={`Review notes: ${notesMode}`}
-                    >
-                      <IconNote size={19} />
-                      {notesMode === "detailed" && <span className="note-mode-plus">+</span>}
-                    </button>
-
-                    <button
-                      type="button"
-                      className={`mobile-thumb-btn mobile-thumb-labeled ${
-                        effectiveDoneKeys.has(selectedFile.fileKey) ? "btn-active" : ""
-                      }`}
-                      disabled={syncDoneWithStage && stagingBusy}
-                      onClick={() => void toggleReviewed(selectedFile)}
-                      title={
-                        syncDoneWithStage
-                          ? "Mark done & stage file"
-                          : "Mark file reviewed"
-                      }
-                    >
-                      <IconCheck size={17} />
-                      <span>
-                        {effectiveDoneKeys.has(selectedFile.fileKey)
-                          ? "Done"
-                          : syncDoneWithStage && selectedStageState === "unstaged"
-                            ? "Stage"
-                            : "Done"}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className="mobile-thumb-btn mobile-thumb-labeled btn-subtle"
-                      onClick={() => stepWalkthrough(1)}
-                      title="Next file or chapter"
-                    >
-                      <span>Next</span>
-                      <IconChevronRight size={17} />
-                    </button>
-                  </>
-                ) : activeTarget.kind === "chapter" && currentChapterGroup ? (
-                  <>
-                    {chapterGroups.length > 1 && (
-                      <div className="mobile-dock-cluster">
-                        <button
-                          type="button"
-                          className="mobile-thumb-btn"
-                          onClick={() => stepChapter(-1)}
-                          title="Previous chapter"
-                          aria-label="Previous chapter"
-                        >
-                          <IconChevronLeft size={16} />
-                        </button>
-                        <span className="hunk-counter">
-                          {currentChapterGroup.chapterIndex + 1}/{chapterGroups.length}
-                        </span>
-                        <button
-                          type="button"
-                          className="mobile-thumb-btn"
-                          onClick={() => stepChapter(1)}
-                          title="Next chapter"
-                          aria-label="Next chapter"
-                        >
-                          <IconChevronRight size={16} />
-                        </button>
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      className="mobile-thumb-btn mobile-thumb-labeled btn-subtle"
-                      onClick={() => stepWalkthrough(1)}
-                      title="Start reviewing files in this chapter"
-                    >
-                      <span>Start chapter</span>
-                      <IconChevronRight size={15} />
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className="mobile-thumb-btn mobile-thumb-labeled btn-subtle"
-                    onClick={() => {
-                      const firstUndone = findNextUndoneStep(
-                        walkthroughSteps,
-                        files,
-                        effectiveDoneKeys,
-                        null
-                      );
-                      if (firstUndone) {
-                        navigateToTarget(firstUndone);
-                      } else if (walkthroughSteps[0]) {
-                        navigateToTarget(walkthroughSteps[0].target);
-                      }
-                    }}
-                    title="Start or continue review walkthrough"
-                  >
-                    <span>
-                      {effectiveDoneKeys.size > 0 && effectiveDoneKeys.size < files.length
-                        ? "Continue review"
-                        : "Start review"}
-                    </span>
-                    <IconChevronRight size={15} />
-                  </button>
-                )}
-              </div>
-
-              <div className="mobile-dock-secondary">
-                <button
-                  type="button"
-                  className="mobile-sec-btn"
-                  onClick={() => void toggleMobileHand()}
-                  title={
-                    mobileHand === "right"
-                      ? "Move thumb controls to left hand"
-                      : "Move thumb controls to right hand"
-                  }
-                  aria-label="Switch handedness"
-                >
-                  <IconSwitch size={13} />
-                  <span>{mobileHand === "right" ? "Left" : "Right"}</span>
-                </button>
-                <button
-                  type="button"
-                  className="mobile-sec-btn"
-                  onClick={() => setActiveTarget(null)}
-                  title="Switch to files sidebar"
-                >
-                  <IconSidebarLeft size={13} />
-                  <span>Files</span>
-                </button>
-                <button
-                  type="button"
-                  className="mobile-sec-btn"
-                  onClick={() => stepWalkthrough(-1)}
-                  title="Previous file or chapter"
-                >
-                  <IconChevronLeft size={13} />
-                  <span>Prev</span>
-                </button>
-                {selectedFile && (
-                  <>
-                    {syncDoneWithStage && (
-                      <button
-                        type="button"
-                        className={`mobile-sec-btn ${
-                          diffScope === "unstaged" ? "mobile-sec-btn-active" : ""
-                        }`}
-                        onClick={() => {
-                          setActiveHunkIdx(-1);
-                          setDiffScope((prev) => (prev === "unstaged" ? "head" : "unstaged"));
-                        }}
-                        title="Toggle Unstaged delta vs full HEAD diff"
-                      >
-                        <span>
-                          {diffScope === "unstaged"
-                            ? "Unstaged"
-                            : selectedStageState === "partial"
-                              ? "HEAD ●"
-                              : "HEAD"}
-                        </span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="mobile-sec-btn"
-                      onClick={openCommentOnFocusedHunk}
-                      title="Add comment on current change"
-                    >
-                      <IconComment size={13} />
-                      <span>Comment</span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`mobile-sec-btn ${showWholeFile ? "mobile-sec-btn-active" : ""}`}
-                      disabled={activeDiff?.gitKind === "NEW" || activeDiff?.gitKind === "CLEAN"}
-                      onClick={() => setShowWholeFile((v) => !v)}
-                      title="Toggle Whole file view"
-                    >
-                      <IconFileFull size={13} />
-                      <span>Full</span>
-                    </button>
-                  </>
-                )}
-              </div>
-            </nav>
+            <ReviewMobileDock
+              mobileHand={mobileHand}
+              activeTarget={activeTarget}
+              selectedFile={selectedFile}
+              activeDiff={activeDiff}
+              hunkCount={hunkCount}
+              mechanicalCount={mechanicalCount}
+              relevantHunkIndices={relevantHunkIndices}
+              resolvedHintsCount={resolvedHints.length}
+              activeHintIdx={activeHintIdx}
+              notesMode={notesMode}
+              syncDoneWithStage={syncDoneWithStage}
+              canMessage={canMessage}
+              selectedStageState={selectedStageState}
+              isSelectedDone={Boolean(selectedFile && effectiveDoneKeys.has(selectedFile.fileKey))}
+              stagingBusy={stagingBusy}
+              diffScope={diffScope}
+              showWholeFile={showWholeFile}
+              chapterIndex={currentChapterGroup?.chapterIndex}
+              totalChapters={chapterGroups.length}
+              doneCount={effectiveDoneKeys.size}
+              totalFiles={files.length}
+              onJumpHunk={jumpToHunk}
+              onJumpRelevantHunk={jumpToRelevantHunk}
+              onJumpHint={jumpToHint}
+              onCycleNotesMode={() =>
+                setNotesMode((m) =>
+                  m === "hidden" ? "short" : m === "short" ? "detailed" : "hidden"
+                )
+              }
+              onToggleDone={() => {
+                if (selectedFile) void toggleReviewed(selectedFile);
+              }}
+              onStepWalkthrough={stepWalkthrough}
+              onStepChapter={stepChapter}
+              onStartReview={() => {
+                const firstUndone = findNextUndoneStep(
+                  walkthroughSteps,
+                  files,
+                  effectiveDoneKeys,
+                  null
+                );
+                if (firstUndone) {
+                  navigateToTarget(firstUndone);
+                } else if (walkthroughSteps[0]) {
+                  navigateToTarget(walkthroughSteps[0].target);
+                }
+              }}
+              onToggleHand={() => void toggleMobileHand()}
+              onOpenSidebar={() => setActiveTarget(null)}
+              onToggleDiffScope={() => {
+                setActiveHunkIdx(-1);
+                const nextScope = diffScope === "unstaged" ? "head" : "unstaged";
+                setDiffScope(nextScope);
+                showToast(
+                  nextScope === "unstaged"
+                    ? "Diff: Unstaged changes only"
+                    : "Diff: All changes vs HEAD"
+                );
+              }}
+              onOpenComment={() => openCommentOnFocusedHunk("comment")}
+              onOpenAskWhy={() => openCommentOnFocusedHunk("ask")}
+              onToggleWholeFile={() => {
+                const nextVal = !showWholeFile;
+                setShowWholeFile(nextVal);
+                showToast(nextVal ? "Whole file view: ON" : "Whole file view: OFF");
+              }}
+            />
           )}
       </main>
+
+      <ToastStack
+        toast={toast}
+        staleUpdate={staleUpdate}
+        agentStatus={agentStatus}
+        qaNotifications={qaNotifications}
+        canMessage={canMessage}
+        switchingReview={switchingReview}
+        onReloadUpdate={(targetKey) => {
+          const isDisk = staleUpdate?.reason === "disk";
+          setStaleUpdate(null);
+          if (isDisk) {
+            void handleRefresh();
+          } else {
+            void handleOpenSavedReview(targetKey);
+          }
+        }}
+        onDismissUpdate={(token) => {
+          dismissedUpdateTokenRef.current = token;
+          setStaleUpdate(null);
+        }}
+        onDismissAgentStatus={() => {
+          pendingAgentRef.current = null;
+          setAgentStatus(null);
+        }}
+        onToggleQaExpand={(id) =>
+          setQaNotifications((cur) =>
+            cur.map((item) =>
+              item.id === id ? { ...item, expanded: !item.expanded } : item
+            )
+          )
+        }
+        onJumpToQa={handleJumpToQaNotification}
+        onDismissQa={(id) =>
+          setQaNotifications((cur) => cur.filter((item) => item.id !== id))
+        }
+        onFollowUpQa={(qa, text) => void handleFollowUpQa(qa, text)}
+        onAddCommentFromQa={(qa, text) => void handleAddCommentFromQa(qa, text)}
+      />
 
       {submitModalOpen && (
         <SubmitReviewModal
@@ -4362,44 +4543,7 @@ export function App() {
         />
       )}
 
-      {shortcutsOpen && (
-        <div
-          className="shortcuts-backdrop"
-          onClick={() => setShortcutsOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Keyboard shortcuts"
-        >
-          <div className="shortcuts-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="shortcuts-header">
-              <span className="title-main">Keyboard Shortcuts</span>
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setShortcutsOpen(false)}
-                title="Close shortcuts (Esc)"
-                aria-label="Close"
-              >
-                <IconClose />
-              </button>
-            </div>
-            <div className="shortcuts-list">
-              {SHORTCUT_ITEMS.map((item) => (
-                <div key={item.label} className="shortcut-row">
-                  <span>{item.label}</span>
-                  <span className="shortcut-keys">
-                    {item.keys.map((k) => (
-                      <kbd key={k} className="kbd">
-                        {k}
-                      </kbd>
-                    ))}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+      {shortcutsOpen && <ShortcutsModal onClose={() => setShortcutsOpen(false)} />}
     </div>
   );
 }
