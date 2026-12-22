@@ -335,6 +335,27 @@ def _extract_conversation_id(ctx: Context | None, explicit_id: str | None = None
     return None
 
 
+def _host_context_fields(
+    ctx: Context | None,
+    detected_repos: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    host_conv_id = _extract_conversation_id(ctx)
+    if host_conv_id:
+        out["hostConversationId"] = host_conv_id
+        host_conv_name = _resolve_conversation_name(host_conv_id)
+        if host_conv_name:
+            out["hostConversationName"] = host_conv_name
+    roots = [
+        str(r.get("path") or r.get("root") or "").strip()
+        for r in (detected_repos or [])
+        if isinstance(r, dict) and (r.get("path") or r.get("root"))
+    ]
+    if roots:
+        out["hostWorkspaceRoots"] = roots
+    return out
+
+
 def _file_uri_to_path(uri: str) -> str:
     parsed = urlparse(uri)
     path = unquote(parsed.path)
@@ -484,10 +505,13 @@ def _get_porcelain_stage_map(repo_root: Path) -> dict[str, tuple[str, str]]:
     return entries
 
 
-def _compute_repos_fingerprint(repos: list[dict[str, Any]]) -> tuple[str, dict[str, dict[str, str]]]:
-    """Compute a staging-independent fingerprint of actual file changes across repos, plus stageByRepo."""
+def _compute_repos_fingerprint(
+    repos: list[dict[str, Any]],
+) -> tuple[str, dict[str, dict[str, str]], dict[str, str]]:
+    """Compute a staging-independent fingerprint across repos, plus stageByRepo and per-file fingerprints."""
     hasher = hashlib.sha256()
     stage_by_repo: dict[str, dict[str, str]] = {}
+    file_fps: dict[str, str] = {}
     for repo_info in sorted(repos, key=lambda r: str(r.get("id") or r.get("path") or "")):
         if not isinstance(repo_info, dict):
             continue
@@ -504,11 +528,18 @@ def _compute_repos_fingerprint(repos: list[dict[str, Any]]) -> tuple[str, dict[s
             rc_ns, out_ns, _ = _run_git(
                 root, ["-c", "core.quotepath=false", "diff", base_ref, "--numstat"]
             )
+            numstat_by_rel: dict[str, str] = {}
+            if rc_ns == 0 and out_ns:
+                for line in out_ns.splitlines():
+                    parts = line.split("\t")
+                    if len(parts) == 3:
+                        numstat_by_rel[parts[2]] = f"{parts[0]}:{parts[1]}"
             hasher.update(f"repo:{rid}:{head}:{base_ref}\n".encode("utf-8"))
             if rc_ns == 0 and out_ns:
                 hasher.update(out_ns.encode("utf-8", errors="replace"))
             # Include sorted dirty file paths & byte sizes (ignores git staging state and mtime touches)
-            for rel in sorted(porcelain.keys()):
+            all_rels = sorted(set(porcelain.keys()) | set(numstat_by_rel.keys()))
+            for rel in all_rels:
                 size = -1
                 try:
                     p = root / rel
@@ -516,10 +547,12 @@ def _compute_repos_fingerprint(repos: list[dict[str, Any]]) -> tuple[str, dict[s
                         size = p.stat().st_size
                 except OSError:
                     pass
+                ns = numstat_by_rel.get(rel, "")
+                file_fps[f"{rid}::{rel}"] = f"{head}:{size}:{ns}"
                 hasher.update(f"f:{rel}:{size}\n".encode("utf-8"))
         except Exception:
             continue
-    return hasher.hexdigest()[:16], stage_by_repo
+    return hasher.hexdigest()[:16], stage_by_repo, file_fps
 
 
 def _get_repo_status_map(repo_root: Path, base_ref: str = "HEAD") -> dict[str, dict[str, Any]]:
@@ -1138,7 +1171,7 @@ def _build_review_payload(
     total_deleted = sum(f["deleted"] for f in files_flat)
     core_count = sum(1 for f in files_flat if f["role"] == "core")
 
-    tree_fp, _ = _compute_repos_fingerprint(resolved_repos)
+    tree_fp, _, file_fps = _compute_repos_fingerprint(resolved_repos)
 
     return {
         "reviewKey": review_key,
@@ -1146,6 +1179,7 @@ def _build_review_payload(
         "summary": (summary or "").strip(),
         "updatedAt": _now_iso(),
         "treeFingerprint": tree_fp,
+        "fileFingerprints": file_fps,
         "repos": resolved_repos,
         "totals": {
             "files": len(files_flat),
@@ -1181,8 +1215,11 @@ def _strip_raw_input(payload: dict[str, Any]) -> dict[str, Any]:
             public.get("repos", []),
             explicit=rec.get("projectName") or public.get("projectName"),
         )
-        if rec.get("conversationName"):
-            public["conversationName"] = rec["conversationName"]
+        conv_name = str(rec.get("conversationName") or "").strip()
+        if not conv_name and rec.get("conversationId"):
+            conv_name = _resolve_conversation_name(str(rec.get("conversationId")))
+        if conv_name:
+            public["conversationName"] = conv_name
         public["revision"] = int(rec.get("revision") or payload.get("revision") or 1)
     public["recentReviews"] = recent
     public["usageStats"] = _load_usage_stats(state, len(recent))
@@ -1496,6 +1533,7 @@ async def open_review_guide(
             )
         payload, stats = _apply_review_patch(target_key, patch, summary_override=summary)
         public = _strip_raw_input(payload)
+        public.update(_host_context_fields(ctx, await _detect_workspace_repos(ctx)))
         text_summary = (
             f"Patched Code Review '{public['title']}': "
             f"{stats['upsertedFiles']} file(s) updated, {stats['removedFiles']} removed, "
@@ -1509,11 +1547,14 @@ async def open_review_guide(
     if not repos and not chapters:
         store = _load_reviews_store()
         matched_key = store.get("byConversation", {}).get(conv_id) if conv_id else None
+        detected_for_host = await _detect_workspace_repos(ctx)
+        host_fields = _host_context_fields(ctx, detected_for_host)
         if matched_key:
             try:
                 payload = _rebuild_saved_review(matched_key)
                 if payload:
                     public = _strip_raw_input(payload)
+                    public.update(host_fields)
                     return CallToolResult(
                         content=[
                             TextContent(
@@ -1533,12 +1574,12 @@ async def open_review_guide(
                         "empty": True,
                         "error": str(exc),
                         "recentReviews": _list_recent_reviews(),
-                        "detectedRepos": await _detect_workspace_repos(ctx),
+                        "detectedRepos": detected_for_host,
+                        **host_fields,
                     },
                 )
 
         recent = _list_recent_reviews()
-        detected = await _detect_workspace_repos(ctx)
         launcher_state = _load_json(_state_file(), {"reviewed": {}, "comments": {}, "settings": {}})
         return CallToolResult(
             content=[
@@ -1546,7 +1587,7 @@ async def open_review_guide(
                     type="text",
                     text=(
                         f"Code Review Viewer launcher opened ({len(recent)} saved review(s), "
-                        f"{len(detected)} detected workspace repo(s))."
+                        f"{len(detected_for_host)} detected workspace repo(s))."
                     ),
                 )
             ],
@@ -1555,7 +1596,8 @@ async def open_review_guide(
                 "settings": _load_settings(launcher_state),
                 "usageStats": _load_usage_stats(launcher_state, len(recent)),
                 "recentReviews": recent,
-                "detectedRepos": detected,
+                "detectedRepos": detected_for_host,
+                **host_fields,
             },
         )
 
@@ -1583,7 +1625,7 @@ async def open_review_guide(
         conversation_name=conversation_name,
     )
     public = _strip_raw_input(payload)
-
+    public.update(_host_context_fields(ctx, await _detect_workspace_repos(ctx)))
     text_summary = (
         f"Opened Code Review Viewer: '{public['title']}' — "
         f"{public['totals']['files']} files ({public['totals']['core']} core), "
@@ -1728,6 +1770,7 @@ async def get_launcher_data(ctx: Context | None = None) -> CallToolResult:
 def get_review_state(
     review_key: str,
     conversation_id: str | None = None,
+    ctx: Context | None = None,
 ) -> CallToolResult:
     """Fast read of persisted reviewedKeys, pendingComments, and latest review version metadata."""
     key = review_key.strip()
@@ -1751,7 +1794,7 @@ def get_review_state(
     latest_updated_at = str((latest_rec or {}).get("updatedAt") or "")
     latest_title = str((latest_rec or {}).get("title") or "")
 
-    tree_fp, stage_by_repo = _compute_repos_fingerprint(
+    tree_fp, stage_by_repo, file_fps = _compute_repos_fingerprint(
         list((current_rec or {}).get("repos") or [])
     )
     agent_run_state = _get_conversation_run_state(conv_id)
@@ -1764,11 +1807,13 @@ def get_review_state(
             "pendingComments": pending_comments,
             "stageByRepo": stage_by_repo,
             "treeFingerprint": tree_fp,
+            "fileFingerprints": file_fps,
             "agentRunState": agent_run_state,
             "latestReviewKey": latest_key,
             "latestRevision": latest_revision,
             "latestUpdatedAt": latest_updated_at,
             "latestTitle": latest_title,
+            **_host_context_fields(ctx),
         },
     )
 
@@ -1910,7 +1955,7 @@ def stage_files(
     name="refresh_review",
     meta={"ui": {"visibility": ["app"]}},
 )
-def refresh_review(review_key: str | None = None) -> CallToolResult:
+def refresh_review(review_key: str | None = None, ctx: Context | None = None) -> CallToolResult:
     """Recompute live git diff stats for the specific reviewKey currently open in the viewer."""
     target_key = (review_key or "").strip()
     if not target_key:
@@ -1919,15 +1964,16 @@ def refresh_review(review_key: str | None = None) -> CallToolResult:
     if not target_key:
         return CallToolResult(
             content=[TextContent(type="text", text="No active review session to refresh.")],
-            structuredContent={"empty": True, "recentReviews": []},
+            structuredContent={"empty": True, "recentReviews": [], **_host_context_fields(ctx)},
         )
     payload = _rebuild_saved_review(target_key)
     if not payload:
         return CallToolResult(
             content=[TextContent(type="text", text=f"Review session {target_key!r} not found.")],
-            structuredContent={"empty": True, "recentReviews": _list_recent_reviews()},
+            structuredContent={"empty": True, "recentReviews": _list_recent_reviews(), **_host_context_fields(ctx)},
         )
     public = _strip_raw_input(payload)
+    public.update(_host_context_fields(ctx))
     return CallToolResult(
         content=[TextContent(type="text", text=f"Refreshed review '{public['title']}' ({public['totals']['files']} files).")],
         structuredContent=public,
@@ -1938,15 +1984,16 @@ def refresh_review(review_key: str | None = None) -> CallToolResult:
     name="open_saved_review",
     meta={"ui": {"visibility": ["app"]}},
 )
-def open_saved_review(review_key: str) -> CallToolResult:
+def open_saved_review(review_key: str, ctx: Context | None = None) -> CallToolResult:
     """Load and live-refresh a specific saved review session from the review history."""
     payload = _rebuild_saved_review(review_key.strip())
     if not payload:
         return CallToolResult(
             content=[TextContent(type="text", text=f"Saved review {review_key!r} not found.")],
-            structuredContent={"empty": True, "error": "Saved review not found.", "recentReviews": _list_recent_reviews()},
+            structuredContent={"empty": True, "error": "Saved review not found.", "recentReviews": _list_recent_reviews(), **_host_context_fields(ctx)},
         )
     public = _strip_raw_input(payload)
+    public.update(_host_context_fields(ctx))
     return CallToolResult(
         content=[TextContent(type="text", text=f"Opened saved review '{public['title']}'.")],
         structuredContent=public,

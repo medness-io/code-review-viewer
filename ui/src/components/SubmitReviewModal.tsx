@@ -1,12 +1,13 @@
 import React, { useEffect } from "react";
 import { IconClose } from "./Icons";
-import type { PendingComment } from "../types";
+import type { ChatMismatchInfo, PendingComment } from "../types";
 
 interface SubmitReviewModalProps {
   comments: readonly PendingComment[];
   summary: string;
   onSummaryChange: (next: string) => void;
   canMessage: boolean;
+  chatMismatch?: ChatMismatchInfo | null;
   submitting: boolean;
   onSubmit: () => void;
   onCopyMarkdown: () => void;
@@ -21,6 +22,7 @@ export function SubmitReviewModal({
   summary,
   onSummaryChange,
   canMessage,
+  chatMismatch,
   submitting,
   onSubmit,
   onCopyMarkdown,
@@ -39,7 +41,7 @@ export function SubmitReviewModal({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-        if (comments.length > 0 && canMessage && !submitting) {
+        if (comments.length > 0 && canMessage && !chatMismatch && !submitting) {
           e.preventDefault();
           e.stopPropagation();
           onSubmit();
@@ -48,7 +50,7 @@ export function SubmitReviewModal({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [canMessage, comments.length, onSubmit, submitting]);
+  }, [canMessage, chatMismatch, comments.length, onSubmit, submitting]);
 
   return (
     <div
@@ -134,8 +136,22 @@ export function SubmitReviewModal({
                 className="comment-input"
                 value={summary}
                 onChange={(e) => onSummaryChange(e.target.value)}
-                placeholder="Optional overall review message… (Cmd/Ctrl+Enter to submit)"
+                placeholder={
+                  chatMismatch
+                    ? "Optional overall review message…"
+                    : "Optional overall review message… (Cmd/Ctrl+Enter to submit)"
+                }
               />
+
+              {chatMismatch && canMessage && (
+                <div className="mismatch-banner" role="alert">
+                  <strong>Different chat active:</strong> this review belongs to{" "}
+                  <strong>{chatMismatch.reviewLabel}</strong>, but submitting here
+                  would send comments to <strong>{chatMismatch.activeLabel}</strong>.
+                  Copy Markdown to paste in the original conversation, or send here
+                  explicitly below.
+                </div>
+              )}
 
               {!canMessage && (
                 <p className="subtitle" style={{ margin: 0 }}>
@@ -157,7 +173,7 @@ export function SubmitReviewModal({
                 <div className="row-nowrap">
                   <button
                     type="button"
-                    className="btn btn-subtle"
+                    className={chatMismatch ? "btn btn-primary" : "btn btn-subtle"}
                     disabled={submitting}
                     onClick={onCopyMarkdown}
                     title="Copy all pending comments as formatted Markdown"
@@ -167,15 +183,21 @@ export function SubmitReviewModal({
                   {canMessage && (
                     <button
                       type="button"
-                      className="btn btn-primary"
+                      className={chatMismatch ? "btn btn-subtle" : "btn btn-primary"}
                       disabled={submitting}
                       onClick={onSubmit}
-                      title="Send all pending review comments to the active chat (Cmd/Ctrl+Enter)"
+                      title={
+                        chatMismatch
+                          ? `Send comments to ${chatMismatch.activeLabel} anyway`
+                          : "Send all pending review comments to the active chat (Cmd/Ctrl+Enter)"
+                      }
                     >
                       {submitting
                         ? "Submitting…"
-                        : `Submit review (${comments.length})`}
-                      {!submitting && (
+                        : chatMismatch
+                          ? "Send here anyway"
+                          : `Submit review (${comments.length})`}
+                      {!submitting && !chatMismatch && (
                         <kbd className="btn-kbd btn-kbd-primary">
                           {typeof navigator !== "undefined" &&
                           /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)

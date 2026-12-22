@@ -482,6 +482,23 @@ def test_end_to_end_git_repo_and_security() -> None:
         store_after_undo = mod._load_reviews_store()
         assert store_after_undo["byConversation"].get("conv-patch") == subset_key
 
+        # Host conversation context is surfaced alongside review owner conversationId
+        class _FakeReqCtx:
+            meta = {"conversationId": "conv-other-active"}
+
+        class _FakeCtx:
+            request_context = _FakeReqCtx()
+
+        opened_other = mod.open_saved_review(subset_key, ctx=_FakeCtx())
+        oosc = opened_other.structured_content or {}
+        assert oosc.get("conversationId") == "conv-patch"
+        assert oosc.get("hostConversationId") == "conv-other-active"
+        assert oosc.get("conversationName") == "Auth Cleanup Chat"
+
+        polled_other = mod.get_review_state(subset_key, conversation_id="conv-patch", ctx=_FakeCtx())
+        posc = polled_other.structured_content or {}
+        assert posc.get("hostConversationId") == "conv-other-active"
+
 
 def test_file_uri_to_path() -> None:
     assert mod._file_uri_to_path("file:///Users/alice/my%20repo") == "/Users/alice/my repo"

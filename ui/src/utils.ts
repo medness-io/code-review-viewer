@@ -84,6 +84,8 @@ export const SHORTCUT_ITEMS: Array<{ keys: string[]; label: string }> = [
   { keys: ["x"], label: "Stage / Stage rest / unstage current file (when manual staging is used)" },
   { keys: ["c"], label: "Add comment on cursor line (or focused change)" },
   { keys: ["a"], label: "Ask why (inline Q&A explanation patched back onto cursor line)" },
+  { keys: ["q", "Shift+Q"], label: "Expand/focus top Q&A answer toast · Shift+Q to jump to its line" },
+  { keys: ["l"], label: "Refresh current file diff & live git stats" },
   { keys: ["Shift", "S"], label: "Open Submit Review batch comments" },
   { keys: ["u"], label: "Toggle Unstaged (vs staged) / vs HEAD diff" },
   { keys: ["f"], label: "Toggle Whole file view" },
@@ -95,7 +97,7 @@ export const SHORTCUT_ITEMS: Array<{ keys: string[]; label: string }> = [
   { keys: ["t"], label: "Toggle Tree / Chapters sidebar view" },
   { keys: ["Shift", "K"], label: "Show / hide inline shortcut badges on desktop" },
   { keys: ["?"], label: "Show / hide keyboard shortcuts" },
-  { keys: ["Esc"], label: "Close modal / dropdown / comment box / inline hints" },
+  { keys: ["Esc"], label: "Close modal / dropdown / comment box / inline hints / Q&A toast" },
 ];
 
 export const IS_MAC =

@@ -113,6 +113,12 @@ export interface UsageStats {
   reviewsOpenedTotal: number;
 }
 
+export interface ChatMismatchInfo {
+  reason: "conversation" | "workspace";
+  reviewLabel: string;
+  activeLabel: string;
+}
+
 export interface ReviewPayload {
   empty?: boolean;
   error?: string;
@@ -120,11 +126,15 @@ export interface ReviewPayload {
   conversationId?: string | null;
   projectName?: string;
   conversationName?: string;
+  hostConversationId?: string;
+  hostConversationName?: string;
+  hostWorkspaceRoots?: string[];
   title?: string;
   summary?: string;
   revision?: number;
   updatedAt?: string;
   treeFingerprint?: string;
+  fileFingerprints?: Record<string, string>;
   repos?: RepoSummary[];
   totals?: {
     files: number;

@@ -81,28 +81,30 @@ export function ToastStack({
                 type="button"
                 className="qa-toast-title-btn"
                 onClick={() => onToggleQaExpand?.(qa.id)}
-                title={qa.expanded ? "Collapse answer" : "Expand answer"}
+                title={qa.expanded ? "Collapse answer (q)" : "Expand answer & focus input (q)"}
               >
                 <span className="hint-callout-badge hint-callout-badge-qa">Q&amp;A</span>
                 <span className="qa-toast-loc truncate">
                   {qa.basename}:{qa.line}
                 </span>
                 {qa.expanded ? <IconChevronDown size={12} /> : <IconChevronUp size={12} />}
+                <kbd className="btn-kbd desktop-kbd">q</kbd>
               </button>
               <div className="row-nowrap" style={{ flexShrink: 0, gap: 2 }}>
                 <button
                   type="button"
                   className="toast-action-btn"
                   onClick={() => onJumpToQa?.(qa)}
-                  title={`Jump to ${qa.path}:${qa.line}`}
+                  title={`Jump to ${qa.path}:${qa.line} (Shift+Q)`}
                 >
                   Go <IconExternal size={10} />
+                  <kbd className="btn-kbd desktop-kbd">⇧Q</kbd>
                 </button>
                 <button
                   type="button"
                   className="toast-dismiss-btn"
                   onClick={() => onDismissQa?.(qa.id)}
-                  title="Dismiss answer"
+                  title="Dismiss answer (Esc)"
                   aria-label="Dismiss answer"
                 >
                   <IconClose size={11} />
@@ -127,6 +129,8 @@ export function ToastStack({
                     <input
                       type="text"
                       className="qa-followup-input"
+                      data-qa-input={qa.id}
+                      autoFocus
                       value={draft}
                       onChange={(e) =>
                         setDrafts((prev) => ({ ...prev, [qa.id]: e.target.value }))
@@ -135,9 +139,13 @@ export function ToastStack({
                         if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                           e.preventDefault();
                           submitFollowUp(qa);
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onDismissQa?.(qa.id);
                         }
                       }}
-                      placeholder="Follow up or add comment…"
+                      placeholder="Follow up or add comment… (Esc to close)"
                       aria-label="Follow up question or review comment"
                     />
                     <div className="row-nowrap" style={{ gap: 4 }}>
@@ -215,7 +223,7 @@ export function ToastStack({
         <div className="toast-pill has-action update-toast" role="status">
           <span className="toast-msg">
             {staleUpdate.reason === "disk"
-              ? "Files changed on disk"
+              ? "Current file changed on disk"
               : "New review version available"}
           </span>
           <button
@@ -223,12 +231,20 @@ export function ToastStack({
             className="toast-action-btn"
             disabled={switchingReview}
             onClick={() => onReloadUpdate(staleUpdate.reviewKey)}
+            title={
+              staleUpdate.reason === "disk"
+                ? "Refresh current file diff (l)"
+                : "Reload latest review version"
+            }
           >
             {switchingReview
               ? "Loading…"
               : staleUpdate.reason === "disk"
                 ? "Refresh"
                 : "Reload"}
+            {!switchingReview && staleUpdate.reason === "disk" && (
+              <kbd className="btn-kbd desktop-kbd">l</kbd>
+            )}
           </button>
           <button
             type="button"

@@ -87,6 +87,7 @@ import {
 } from "./walkthrough";
 import type {
   ActiveViewTarget,
+  ChatMismatchInfo,
   DetectedRepoSummary,
   DiffScope,
   FileDiffResponse,
@@ -97,6 +98,17 @@ import type {
   ReviewPayload,
   StageState,
 } from "./types";
+
+function normalizeRootPath(p: string): string {
+  return p.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
+
+function rootsOverlap(a: string, b: string): boolean {
+  const na = normalizeRootPath(a);
+  const nb = normalizeRootPath(b);
+  if (!na || !nb) return false;
+  return na === nb || na.startsWith(`${nb}/`) || nb.startsWith(`${na}/`);
+}
 
 const TOGGLE_PANE_SCHEMA = z.object({ isError: z.boolean().optional() }).passthrough();
 
@@ -112,6 +124,11 @@ export function App() {
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [canMessage, setCanMessage] = useState(false);
+  const [hostContext, setHostContext] = useState<{
+    conversationId?: string;
+    conversationName?: string;
+    workspaceRoots: string[];
+  }>({ workspaceRoots: [] });
 
   const [filter, setFilter] = useState<FilterKind>("all");
   const [search, setSearch] = useState("");
@@ -196,6 +213,7 @@ export function App() {
   const [qaNotifications, setQaNotifications] = useState<QaNotification[]>([]);
   const prevPayloadRef = useRef<ReviewPayload | null>(null);
   const lastSeenDiskFpRef = useRef<string | null>(null);
+  const lastSeenFileFpsRef = useRef<Record<string, string>>({});
   const diskDebounceTimerRef = useRef<number | null>(null);
   const diffCacheRef = useRef<Record<string, FileDiffResponse>>({});
   const selectedFileRef = useRef<ReviewFileItem | null>(null);
@@ -316,10 +334,28 @@ export function App() {
 
     prevPayloadRef.current = next;
     lastSeenDiskFpRef.current = next?.treeFingerprint || null;
+    if (next?.fileFingerprints) {
+      lastSeenFileFpsRef.current = next.fileFingerprints;
+    }
     setLoadingInitial(false);
     setPayload(next);
     if (next?.recentReviews) setRecentReviews(next.recentReviews);
     if (next?.detectedRepos) setDetectedRepos(next.detectedRepos);
+    const incomingHostConvId = next?.hostConversationId?.trim();
+    const incomingHostConvName = next?.hostConversationName?.trim();
+    const incomingHostRoots =
+      Array.isArray(next?.hostWorkspaceRoots) && next.hostWorkspaceRoots.length > 0
+        ? next.hostWorkspaceRoots
+        : Array.isArray(next?.detectedRepos) && next.detectedRepos.length > 0
+          ? next.detectedRepos.map((r) => r.path).filter(Boolean)
+          : [];
+    if (incomingHostConvId || incomingHostRoots.length > 0) {
+      setHostContext((prev) => ({
+        conversationId: incomingHostConvId || prev.conversationId,
+        conversationName: incomingHostConvName || (incomingHostConvId && incomingHostConvId !== prev.conversationId ? undefined : prev.conversationName),
+        workspaceRoots: incomingHostRoots.length > 0 ? incomingHostRoots : prev.workspaceRoots,
+      }));
+    }
     setReviewedKeys(new Set(next?.reviewedKeys ?? []));
     setPendingComments(next?.pendingComments ?? []);
     if (next?.settings) {
@@ -459,6 +495,41 @@ export function App() {
   const files = useMemo(() => payload?.files ?? [], [payload]);
   const chapters = useMemo(() => payload?.chapters ?? [], [payload]);
   const multiRepo = (payload?.repos?.length ?? 1) > 1;
+
+  const chatMismatch = useMemo<ChatMismatchInfo | null>(() => {
+    if (!canMessage || !payload || payload.empty) return null;
+    const hostConv = hostContext.conversationId?.trim();
+    const reviewConv = payload.conversationId?.trim();
+    if (hostConv && reviewConv && hostConv !== reviewConv) {
+      return {
+        reason: "conversation",
+        reviewLabel:
+          payload.conversationName?.trim() ||
+          payload.projectName?.trim() ||
+          "its original conversation",
+        activeLabel: hostContext.conversationName?.trim() || "this conversation",
+      };
+    }
+    const reviewRoots = (payload.repos ?? []).map((r) => r.path).filter(Boolean);
+    if (hostContext.workspaceRoots.length > 0 && reviewRoots.length > 0) {
+      const anyMatch = reviewRoots.some((rr) =>
+        hostContext.workspaceRoots.some((hr) => rootsOverlap(rr, hr))
+      );
+      if (!anyMatch) {
+        return {
+          reason: "workspace",
+          reviewLabel:
+            payload.projectName?.trim() ||
+            payload.conversationName?.trim() ||
+            "another workspace",
+          activeLabel: hostContext.conversationName?.trim() || "the active workspace",
+        };
+      }
+    }
+    return null;
+  }, [canMessage, hostContext, payload]);
+
+  const canDirectMessage = canMessage && !chatMismatch;
 
   const selectedFile: ReviewFileItem | null =
     activeTarget?.kind === "file" && activeTarget.fileIdx < files.length
@@ -601,12 +672,30 @@ export function App() {
               pendingComments?: PendingComment[];
               stageByRepo?: Record<string, Record<string, StageState>>;
               treeFingerprint?: string;
+              fileFingerprints?: Record<string, string>;
               agentRunState?: string;
               latestReviewKey?: string;
               latestRevision?: number;
               latestUpdatedAt?: string;
+              hostConversationId?: string;
+              hostConversationName?: string;
             }
           | undefined;
+        if (sc?.hostConversationId) {
+          const hId = sc.hostConversationId.trim();
+          const hName = sc.hostConversationName?.trim();
+          if (hId) {
+            setHostContext((prev) =>
+              prev.conversationId === hId && (!hName || prev.conversationName === hName)
+                ? prev
+                : {
+                    ...prev,
+                    conversationId: hId,
+                    conversationName: hName || (hId === prev.conversationId ? prev.conversationName : undefined),
+                  }
+            );
+          }
+        }
         if (sc?.reviewedKeys) {
           setReviewedKeys(new Set(sc.reviewedKeys));
         }
@@ -630,32 +719,89 @@ export function App() {
         const latestAt = sc?.latestUpdatedAt || "";
         const isNewerReview = latestKey !== reviewKey || latestRev > currentRevision;
         const diskFp = (sc?.treeFingerprint || "").trim();
-        const diskChangedSincePayload = Boolean(
-          diskFp && baselineTreeFp && diskFp !== baselineTreeFp
-        );
+        const incomingFileFps = sc?.fileFingerprints ?? {};
         const diskChangedSinceLastCheck = Boolean(
           diskFp && lastSeenDiskFpRef.current && diskFp !== lastSeenDiskFpRef.current
         );
-        if (diskFp) {
-          lastSeenDiskFpRef.current = diskFp;
-        }
         if (diskChangedSinceLastCheck) {
+          const prevFps = lastSeenFileFpsRef.current;
+          const openFileItem = selectedFileRef.current;
+          const openKey = openFileItem?.fileKey || "";
+          const allKeys = new Set([
+            ...Object.keys(prevFps),
+            ...Object.keys(incomingFileFps),
+          ]);
+          let currentFileChanged = false;
+          let otherFilesChanged = false;
+          for (const fk of allKeys) {
+            if (prevFps[fk] !== incomingFileFps[fk]) {
+              if (fk === openKey) currentFileChanged = true;
+              else otherFilesChanged = true;
+            }
+          }
+          lastSeenDiskFpRef.current = diskFp;
+          lastSeenFileFpsRef.current = incomingFileFps;
+
           if (diskDebounceTimerRef.current !== null) {
             window.clearTimeout(diskDebounceTimerRef.current);
           }
-          diskDebounceTimerRef.current = window.setTimeout(() => {
+          const capturedCurrentChanged = currentFileChanged;
+          const capturedOtherChanged = otherFilesChanged;
+          const capturedDiskFp = diskFp;
+          diskDebounceTimerRef.current = window.setTimeout(async () => {
             diskDebounceTimerRef.current = null;
-            const openFileItem = selectedFileRef.current;
-            const openScope = diffScopeRef.current;
-            const openCacheKey = openFileItem ? `${openFileItem.fileKey}::${openScope}` : "";
+            const curOpen = selectedFileRef.current;
+            const curScope = diffScopeRef.current;
+            const openCacheKey = curOpen ? `${curOpen.fileKey}::${curScope}` : "";
+            // Evict cached diffs for all OTHER files while preserving the currently open file untouched
             setDiffCache((cur) => {
               if (!openCacheKey || !cur[openCacheKey]) return {};
               return { [openCacheKey]: cur[openCacheKey] };
             });
-            if (openFileItem) {
-              void loadDiffForFile(openFileItem, openScope, true, true);
+
+            if (capturedOtherChanged) {
+              try {
+                const refRes = await app.callServerTool({
+                  name: "refresh_review",
+                  arguments: { review_key: reviewKey },
+                });
+                const refPayload = refRes?.structuredContent as ReviewPayload | undefined;
+                if (refPayload) {
+                  // Update review metadata & sidebar stats without touching current file's diffCache
+                  prevPayloadRef.current = refPayload;
+                  lastSeenDiskFpRef.current = refPayload.treeFingerprint || capturedDiskFp;
+                  if (refPayload.fileFingerprints) {
+                    lastSeenFileFpsRef.current = refPayload.fileFingerprints;
+                  }
+                  setPayload(refPayload);
+                  if (refPayload.recentReviews) setRecentReviews(refPayload.recentReviews);
+                }
+              } catch {
+                // Non-fatal background refresh error.
+              }
+              if (!capturedCurrentChanged) {
+                showToast("Updated other files in background.");
+              }
+            }
+
+            if (capturedCurrentChanged) {
+              const token = `disk::${reviewKey}::${capturedDiskFp}`;
+              if (dismissedUpdateTokenRef.current !== token) {
+                setStaleUpdate({
+                  reviewKey,
+                  revision: currentRevision,
+                  updatedAt: latestAt,
+                  token,
+                  reason: "disk",
+                });
+              }
             }
           }, 4000);
+        } else if (diskFp) {
+          lastSeenDiskFpRef.current = diskFp;
+          if (Object.keys(incomingFileFps).length > 0) {
+            lastSeenFileFpsRef.current = incomingFileFps;
+          }
         }
         if (isNewerReview) {
           pendingAgentRef.current = null;
@@ -670,20 +816,7 @@ export function App() {
               reason: "review",
             });
           }
-        } else if (diskChangedSincePayload) {
-          if (!diskChangedSinceLastCheck) {
-            const token = `disk::${reviewKey}::${diskFp}`;
-            if (dismissedUpdateTokenRef.current !== token) {
-              setStaleUpdate({
-                reviewKey,
-                revision: currentRevision,
-                updatedAt: latestAt,
-                token,
-                reason: "disk",
-              });
-            }
-          }
-        } else {
+        } else if (!diskChangedSinceLastCheck && staleUpdate?.reason === "review") {
           setStaleUpdate(null);
         }
         const pendingAgent = pendingAgentRef.current;
@@ -739,12 +872,12 @@ export function App() {
   }, [
     agentStatus,
     files,
-    loadDiffForFile,
     payload?.conversationId,
     payload?.reviewKey,
     payload?.revision,
-    payload?.treeFingerprint,
     showLauncher,
+    showToast,
+    staleUpdate?.reason,
   ]);
 
   useEffect(() => {
@@ -1677,12 +1810,16 @@ export function App() {
     }) => {
       const app = appRef.current;
       const text = formatSingleComment(comment);
-      if (!app || !canMessage) {
+      if (!app || !canMessage || chatMismatch) {
         const ok = await copyTextToClipboard(text);
         showToast(
-          ok
-            ? `Copied comment on ${comment.path}:${comment.line}.`
-            : "Could not copy — open Code Review in a conversation side pane."
+          chatMismatch
+            ? ok
+              ? `Different chat active (${chatMismatch.reviewLabel}) — copied comment instead of sending here.`
+              : `Different chat active (${chatMismatch.reviewLabel}) — switch to that conversation to send.`
+            : ok
+              ? `Copied comment on ${comment.path}:${comment.line}.`
+              : "Could not copy — open Code Review in a conversation side pane."
         );
         return;
       }
@@ -1711,7 +1848,7 @@ export function App() {
         setSendingComment(false);
       }
     },
-    [canMessage, copyTextToClipboard, pendingComments, persistPendingComments, showToast]
+    [canMessage, chatMismatch, copyTextToClipboard, pendingComments, persistPendingComments, showToast]
   );
 
   const handleSubmitBatchReview = useCallback(async () => {
@@ -2407,9 +2544,17 @@ export function App() {
       reviewKey: payload?.reviewKey,
     });
     const app = appRef.current;
-    if (!app || !canMessage) {
+    if (!app || !canMessage || chatMismatch) {
       const ok = await copyTextToClipboard(text);
-      showToast(ok ? "Q&A prompt copied to clipboard." : "Could not copy Q&A prompt.");
+      showToast(
+        chatMismatch
+          ? ok
+            ? `Different chat active (${chatMismatch.reviewLabel}) — copied Q&A prompt instead of sending here.`
+            : `Different chat active (${chatMismatch.reviewLabel}) — switch to that conversation to ask.`
+          : ok
+            ? "Q&A prompt copied to clipboard."
+            : "Could not copy Q&A prompt."
+      );
       setCommentTarget(null);
       setCommentDraft("");
       return;
@@ -2432,6 +2577,7 @@ export function App() {
     }
   }, [
     canMessage,
+    chatMismatch,
     commentDraft,
     commentTarget,
     copyTextToClipboard,
@@ -2454,9 +2600,17 @@ export function App() {
         reviewKey: payload?.reviewKey,
       });
       const app = appRef.current;
-      if (!app || !canMessage) {
+      if (!app || !canMessage || chatMismatch) {
         const ok = await copyTextToClipboard(text);
-        showToast(ok ? "Follow-up prompt copied to clipboard." : "Could not copy prompt.");
+        showToast(
+          chatMismatch
+            ? ok
+              ? `Different chat active (${chatMismatch.reviewLabel}) — copied follow-up instead of sending here.`
+              : `Different chat active (${chatMismatch.reviewLabel}) — switch to that conversation.`
+            : ok
+              ? "Follow-up prompt copied to clipboard."
+              : "Could not copy prompt."
+        );
         return;
       }
       setQaNotifications((cur) =>
@@ -2477,7 +2631,7 @@ export function App() {
         showToast(err instanceof Error ? err.message : "Could not send follow-up.");
       }
     },
-    [canMessage, copyTextToClipboard, payload?.reviewKey, showToast]
+    [canMessage, chatMismatch, copyTextToClipboard, payload?.reviewKey, showToast]
   );
 
   const handleAddCommentFromQa = useCallback(
@@ -2552,6 +2706,12 @@ export function App() {
         if (activeHintIdx >= 0 || hintsExpanded) {
           setActiveHintIdx(-1);
           setHintsExpanded(false);
+          return;
+        }
+        if (qaNotifications.length > 0) {
+          const expandedQa = qaNotifications.find((q) => q.expanded);
+          const targetId = expandedQa ? expandedQa.id : qaNotifications[0].id;
+          setQaNotifications((cur) => cur.filter((item) => item.id !== targetId));
           return;
         }
         if (!isDualPane && activeTarget !== null) {
@@ -2676,6 +2836,11 @@ export function App() {
         return;
       }
 
+      if (e.shiftKey && e.key === "Q" && qaNotifications.length > 0) {
+        e.preventDefault();
+        handleJumpToQaNotification(qaNotifications[0]);
+        return;
+      }
       if (e.shiftKey && e.key === "K") {
         e.preventDefault();
         void toggleShowShortcutBadges();
@@ -2780,6 +2945,27 @@ export function App() {
       } else if (key === "c" && selectedFile) {
         e.preventDefault();
         openCommentOnFocusedHunk("comment");
+      } else if (key === "q" && qaNotifications.length > 0) {
+        e.preventDefault();
+        const top = qaNotifications[0];
+        if (!top.expanded) {
+          setQaNotifications((cur) =>
+            cur.map((item, idx) => (idx === 0 ? { ...item, expanded: true } : item))
+          );
+        }
+        requestAnimationFrame(() => {
+          const input = document.querySelector<HTMLInputElement>(
+            `input[data-qa-input="${CSS.escape(top.id)}"]`
+          );
+          input?.focus();
+        });
+      } else if (key === "l") {
+        e.preventDefault();
+        setStaleUpdate(null);
+        if (selectedFile) {
+          void loadDiffForFile(selectedFile, diffScope, true, false);
+        }
+        void handleRefresh();
       } else if (key === "a" && selectedFile) {
         e.preventDefault();
         openCommentOnFocusedHunk("ask");
@@ -2831,6 +3017,8 @@ export function App() {
     expandAroundFocusedHunk,
     files.length,
     findOpen,
+    handleJumpToQaNotification,
+    handleRefresh,
     handleToggleStageSelected,
     hintsExpanded,
     isDualPane,
@@ -2839,10 +3027,12 @@ export function App() {
     jumpToHunk,
     jumpToRelevantHunk,
     jumpToNextUndone,
+    loadDiffForFile,
     moveLineCursor,
     navigateToTarget,
     openCommentOnFocusedHunk,
     payload,
+    qaNotifications,
     resolvedHints.length,
     selectedFile,
     settingsOpen,
@@ -4355,7 +4545,7 @@ export function App() {
                 editingCommentId={editingCommentId}
                 commentDraft={commentDraft}
                 sendingComment={sendingComment}
-                canMessage={canMessage}
+                canMessage={canDirectMessage}
                 tableWrapRef={diffTableWrapRef}
                 onExpandGap={expandGap}
                 onFocusHint={focusHint}
@@ -4489,6 +4679,9 @@ export function App() {
           const isDisk = staleUpdate?.reason === "disk";
           setStaleUpdate(null);
           if (isDisk) {
+            if (selectedFile) {
+              void loadDiffForFile(selectedFile, diffScope, true, false);
+            }
             void handleRefresh();
           } else {
             void handleOpenSavedReview(targetKey);
@@ -4523,6 +4716,7 @@ export function App() {
           summary={reviewSummaryDraft}
           onSummaryChange={setReviewSummaryDraft}
           canMessage={canMessage}
+          chatMismatch={chatMismatch}
           submitting={submittingReview}
           onSubmit={() => void handleSubmitBatchReview()}
           onCopyMarkdown={() => void handleCopyBatchMarkdown()}

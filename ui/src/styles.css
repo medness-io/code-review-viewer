@@ -1884,6 +1884,16 @@ tr.diff-row-mech-import.row-del td.diff-code {
   white-space: pre-wrap;
 }
 
+.mismatch-banner {
+  padding: 9px 11px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, #d97706 45%, var(--border));
+  background: color-mix(in srgb, #f59e0b 12%, var(--bg-primary));
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .empty-state {
   flex: 1;
   display: flex;
