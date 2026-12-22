@@ -2,6 +2,28 @@
 
 A structured, keyboard-first, and mobile-ready code review IDE built right into Antigravity — designed for reviewing multi-repo, AI-generated changes without losing architectural context.
 
+<table>
+  <tr>
+    <td align="center" width="75%">
+      <img src="./assets/demo-desktop.gif" alt="Code Review Viewer desktop walkthrough" />
+      <br />
+      <sub><b>Desktop</b> — slash command, chapters, split diff, inline focus hints, auto-stage</sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="./assets/demo-mobile.gif" alt="Code Review Viewer mobile walkthrough" />
+      <br />
+      <sub><b>Mobile</b> — one-handed thumb dock, inline comments, Ask why</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary><b>Watch full walkthrough (47s, 1080p with pause &amp; scrub controls)</b></summary>
+
+https://github.com/user-attachments/assets/9e38408d-7a99-4890-b9e8-d579b1f639fc
+
+</details>
+
 ## Why This Exists
 
 Working with AI coding agents changes how software gets built, and standard review UIs haven't caught up:
@@ -19,11 +41,63 @@ Everything runs **100% locally** with zero configuration and no external service
 ## Key Features
 
 - **Multi-Repo Tree + Chapter Walkthrough (`t`):** Switch instantly between the full directory **Tree** (grouped by repository) and **Chapters** (`Overview → Core Logic → Plumbing / Infra / Tests`) with a Review Intro landing page, clickable chapter picker, and segmented dash stepper.
-- **Conversation-Aware Review Guide (`interactive-code-review` skill):** Synthesizes uncommitted or branch diffs in a subagent (keeping your main chat context clean) into logical chapters, 2-level file notes (short summary + expandable detail via `r` / `Shift+R`), and sparse inline **focus / skip hints** (`h` / `i`). Supports **incremental patching** after review fixes without rebuilding from scratch.
-- **Smart Diff Navigation & Live Git Staging:** Lazy-loads `git diff -U99999` across `vs HEAD`, `Unstaged`, and `Staged` scopes; highlights mechanical changes (renames, imports, comments, formatting, `skip` hints) so `Shift+N` / `Shift+P` jumps straight to relevant logic; supports incremental 10-line context unfolding (`Shift+↑`/`↓`), line-by-line cursor (`↑`/`↓`), in-diff search (`Cmd/Ctrl+F`), and optional **Use Git Stage to track Done**.
-- **GitHub-Style Batch Review Comments → Agent Chat:** Click any line or press `c` on the cursor line to queue comments (`Cmd/Ctrl+Enter`) or send immediately (`Cmd/Ctrl+Shift+Enter`), then submit the full batch via `Shift+S` (`Cmd/Ctrl+Enter` anywhere in the dialog).
-- **One-Handed Mobile Experience:** Dedicated two-row bottom thumb dock on touch devices (both in the file tree and diff view) with left/right hand switching, synced Done/comments between Global and Local views, and a live **New review version available · Reload** toast.
+- **Conversation-Aware Review Guide (`/interactive-code-review`):** Synthesizes uncommitted or branch diffs in a subagent (keeping your main chat context clean) into logical chapters, 2-level per-file notes (`r` / `Shift+R`), and sparse inline **focus / skip hints** (`h` / `i`). Supports **incremental patching** after review fixes without rebuilding from scratch.
+- **Inline Q&A (`a` / `q` / `Shift+Q`):** Ask the agent *why* on any diff line, expand and follow up directly inside a floating Q&A toast, and have the answer patched inline onto the referenced line.
+- **Smart Diff Navigation, Background Refresh & Live Git Staging:** Lazy-loads `git diff -U99999` across `vs HEAD`, `Unstaged`, and `Staged` scopes; skips mechanical noise (`Shift+N` / `Shift+P`); unfolds folded context (`Shift+↑`/`↓`); silently refreshes non-active files in the background while prompting only when the open file changes on disk (`l`); and optionally syncs **Done** with `git add` / `git reset`.
+- **GitHub-Style Batch Review Comments & Cross-Chat Guard:** Queue line comments (`c`, `Cmd/Ctrl+Enter`) or send immediately, then submit the grouped batch via `Shift+S`. Automatically detects if the open review belongs to a different conversation or workspace so comments never land in the wrong chat by accident.
+- **One-Handed Mobile Experience:** Dedicated two-row bottom thumb dock on touch devices (both in the file tree and diff view) with left/right hand switching, synced Done/comments across Global and Local views, and live **New review version available · Reload** toasts.
 - **Project-Grouped Launcher & Safe History:** Auto-refreshes saved reviews on open, labels them with **project** and **conversation** names, groups by project, and provides a 6-second **Undo** toast when removing a review.
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./assets/feature-tree-intro.png" alt="Multi-Repo Tree and Review Intro" />
+      <br />
+      <sub><b>Multi-Repo Tree &amp; Review Intro</b> — chapter roadmap, core vs plumbing filters, live staged count</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./assets/feature-chapters.png" alt="Structured Chapter Overview" />
+      <br />
+      <sub><b>Narrative Chapter Overviews</b> — Goal, Why, How, Before → After, and Edge Cases</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./assets/feature-file-notes.png" alt="Expandable Per-File Review Notes and Chapter Context" />
+      <br />
+      <sub><b>Per-File Review Notes (<code>r</code> / <code>Shift+R</code>)</b> — 2-level summary, rationale, and chapter context right above the diff</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./assets/feature-split-hints.png" alt="Split Diff with Inline FOCUS Hints" />
+      <br />
+      <sub><b>Split Diff &amp; Inline Focus Hints</b> — folded context unfolding and sparse <code>FOCUS</code> callouts</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./assets/feature-qa-flow.gif" alt="Inline Ask Why Q&A Toast and Diff Patch" />
+      <br />
+      <sub><b>Inline Q&amp;A (<code>a</code> / <code>q</code> / <code>Shift+Q</code>)</b> — ask the agent on any line, read &amp; follow up in a floating toast, patched inline</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./assets/feature-comments-flow.gif" alt="Inline and Batch Review Comments to Agent Chat" />
+      <br />
+      <sub><b>Batch Review Comments → Chat</b> — queue line comments, review grouped modal, submit with <code>Shift+S</code></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="./assets/feature-diff-toolbar.png" alt="Expanded Diff Toolbar and Live Disk Refresh" />
+      <br />
+      <sub><b>Diff Scopes &amp; Live Disk Refresh</b> — <code>vs HEAD</code> / <code>Unstaged</code> / <code>Staged</code>, hunk &amp; hint steppers, refresh toast</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="./assets/feature-mobile-comments.png" alt="Mobile Thumb Dock, Batch Comments, and Ask Why" />
+      <br />
+      <sub><b>Mobile Dock, Comments &amp; Ask Why</b> — one-handed thumb controls, pending comments, inline Q&amp;A</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -67,7 +141,7 @@ agy plugin install ./code-review-viewer
 
 ## Usage
 
-Ask Antigravity in any conversation:
+Run `/interactive-code-review` or ask Antigravity in any conversation:
 
 - *"Prepare an interactive code review for the changes we worked on"*
 - *"Review my current branch diff against main in Code Review Viewer"*
@@ -78,6 +152,10 @@ You can also open **Code Review Viewer** directly from Antigravity's side pane *
 ---
 
 ## Keyboard Shortcuts
+
+<p align="center">
+  <img src="./assets/feature-shortcuts.png" alt="Keyboard Shortcuts Cheat Sheet Modal" width="600" />
+</p>
 
 | Keys | Action |
 | :--- | :--- |
@@ -97,6 +175,8 @@ You can also open **Code Review Viewer** directly from Antigravity's side pane *
 | `x` | Stage / Stage rest / unstage current file (when manual staging is used) |
 | `c` | Add comment on cursor line (or focused change) |
 | `a` | Ask why (inline Q&A explanation patched back onto cursor line) |
+| `q` / `Shift+Q` | Expand & focus top Q&A answer toast / jump to its file & line |
+| `l` | Refresh current file diff & live git stats |
 | `Shift+S` | Open Submit Review batch comments dialog (`Cmd/Ctrl+Enter` to submit) |
 | `u` | Toggle Unstaged (vs staged) / vs HEAD diff |
 | `f` | Toggle Whole file view |
@@ -108,7 +188,7 @@ You can also open **Code Review Viewer** directly from Antigravity's side pane *
 | `t` | Toggle Tree / Chapters sidebar view |
 | `Shift+K` | Show / hide inline desktop shortcut badges |
 | `?` | Show / hide keyboard shortcuts cheat sheet |
-| `Esc` | Close modal / dropdown / comment box / inline hints |
+| `Esc` | Close modal / dropdown / comment box / inline hints / Q&A toast |
 
 ---
 
