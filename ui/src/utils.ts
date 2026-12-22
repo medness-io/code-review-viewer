@@ -1,4 +1,4 @@
-import type { FileRole } from "./types";
+import type { FileRole, ReviewHintAction } from "./types";
 
 export type FilterKind = "all" | FileRole | "unreviewed" | "staged";
 export type LayoutMode = "auto" | "unified" | "split";
@@ -49,6 +49,7 @@ export interface QaNotification {
   line: number;
   question?: string;
   text: string;
+  actions?: ReviewHintAction[];
   thread: QaThreadEntry[];
   expanded: boolean;
   sending?: boolean;

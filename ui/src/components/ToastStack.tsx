@@ -14,6 +14,7 @@ interface ToastStackProps {
   agentStatus?: AgentStatusBanner | null;
   qaNotifications?: readonly QaNotification[];
   canMessage?: boolean;
+  isTouchDevice?: boolean;
   switchingReview?: boolean;
   onReloadUpdate?: (reviewKey: string) => void;
   onDismissUpdate?: (token: string) => void;
@@ -31,6 +32,7 @@ export function ToastStack({
   agentStatus,
   qaNotifications = [],
   canMessage = false,
+  isTouchDevice = false,
   switchingReview = false,
   onReloadUpdate,
   onDismissUpdate,
@@ -103,7 +105,15 @@ export function ToastStack({
                 <button
                   type="button"
                   className="toast-dismiss-btn"
-                  onClick={() => onDismissQa?.(qa.id)}
+                  onClick={() => {
+                    setDrafts((prev) => {
+                      if (!(qa.id in prev)) return prev;
+                      const next = { ...prev };
+                      delete next[qa.id];
+                      return next;
+                    });
+                    onDismissQa?.(qa.id);
+                  }}
                   title="Dismiss answer (Esc)"
                   aria-label="Dismiss answer"
                 >
@@ -124,13 +134,33 @@ export function ToastStack({
                   ))}
                   {qa.sending && <div className="subtitle">Asking agent…</div>}
                 </div>
+                {qa.actions && qa.actions.length > 0 && onFollowUpQa && (
+                  <div className="qa-actions-row">
+                    {qa.actions.slice(0, 2).map((act, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        className="btn btn-subtle qa-action-btn"
+                        disabled={Boolean(qa.sending)}
+                        onClick={() => onFollowUpQa(qa, act.prompt)}
+                        title={
+                          canMessage
+                            ? `Reply: ${act.prompt}`
+                            : `Copy reply: ${act.prompt}`
+                        }
+                      >
+                        {act.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {(onFollowUpQa || onAddCommentFromQa) && (
                   <div className="qa-followup-bar">
                     <input
                       type="text"
                       className="qa-followup-input"
                       data-qa-input={qa.id}
-                      autoFocus
+                      autoFocus={!isTouchDevice}
                       value={draft}
                       onChange={(e) =>
                         setDrafts((prev) => ({ ...prev, [qa.id]: e.target.value }))

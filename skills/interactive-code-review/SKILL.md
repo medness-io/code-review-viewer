@@ -69,7 +69,7 @@ Call the MCP tool `open_review_guide` on server `code-review-viewer_code_review_
   "summary": "1–2 concise sentences explaining the overall solution, architectural approach, and key trade-offs (do not dump raw CLI build/test command output here)",
   "conversation_id": "<current Conversation ID if available>",
   "conversation_name": "<short human-readable topic of this conversation>",
-  "project_name": "<workspace or project name, e.g. code-review-viewer or ASTRA>",
+  "project_name": "<workspace or project name, e.g. code-review-viewer or my-workspace>",
   "repos": [
     { "id": "webapp", "name": "webapp", "path": "/abs/path/to/repo", "baseRef": "HEAD" }
   ],
@@ -143,13 +143,18 @@ When the user sends a `[Code Review Q&A]` request from the viewer asking why a s
           "match": "<short snippet>",
           "kind": "qa",
           "question": "<user's question>",
-          "text": "<2-4 sentence explanation>"
+          "text": "<2-4 sentence explanation>",
+          "actions": [
+            { "label": "Implement fix", "prompt": "Go ahead and implement this fix." },
+            { "label": "Keep as-is", "prompt": "Keep the current implementation as-is." }
+          ]
         }
       ],
       "unmarkReviewed": false
     }
   }
   ```
+- `actions` is **optional** (max 2 items, short 2–4 word labels). Include it **only** when your answer actually offers a concrete next step or trade-off choice; omit `actions` for pure factual explanations.
 
 ### 6. Keep the chat reply concise
 After calling `open_review_guide`, do **not** re-dump the file tables or diffs in chat. Reply in 1–3 concise sentences confirming the viewer is open or updated, stating verification status, and highlighting any open questions or decisions.

@@ -107,7 +107,10 @@ function rootsOverlap(a: string, b: string): boolean {
   const na = normalizeRootPath(a);
   const nb = normalizeRootPath(b);
   if (!na || !nb) return false;
-  return na === nb || na.startsWith(`${nb}/`) || nb.startsWith(`${na}/`);
+  if (na === nb) return true;
+  // Avoid matching a bare Windows drive letter like "c:" against every path on drive C:
+  if (/^[a-z]:$/.test(na) || /^[a-z]:$/.test(nb)) return false;
+  return na.startsWith(`${nb}/`) || nb.startsWith(`${na}/`);
 }
 
 const TOGGLE_PANE_SCHEMA = z.object({ isError: z.boolean().optional() }).passthrough();
@@ -291,6 +294,7 @@ export function App() {
               line: h.line,
               question: h.question,
               text: h.text,
+              actions: h.actions,
               thread: [{ question: h.question, text: h.text }],
               expanded: false,
             });
@@ -313,6 +317,7 @@ export function App() {
                 ...existing,
                 question: item.question,
                 text: item.text,
+                actions: item.actions,
                 sending: false,
                 thread: [
                   ...existing.thread,
@@ -649,15 +654,33 @@ export function App() {
     []
   );
 
+  const filesRef = useRef<ReviewFileItem[]>([]);
+  filesRef.current = files;
+  const staleUpdateReasonRef = useRef<StaleUpdateInfo["reason"] | undefined>(staleUpdate?.reason);
+  staleUpdateReasonRef.current = staleUpdate?.reason;
+  const changedDiskKeysRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    changedDiskKeysRef.current.clear();
+    return () => {
+      if (diskDebounceTimerRef.current !== null) {
+        window.clearTimeout(diskDebounceTimerRef.current);
+        diskDebounceTimerRef.current = null;
+      }
+    };
+  }, [payload?.reviewKey]);
+
+  const isAgentPollingFast = Boolean(agentStatus && agentStatus.phase !== "finished");
+
   useEffect(() => {
     const reviewKey = payload?.reviewKey;
     if (!reviewKey) return;
+    let cancelled = false;
     const currentRevision = payload?.revision ?? 1;
     const currentConvId = payload?.conversationId ?? undefined;
-    const baselineTreeFp = payload?.treeFingerprint || "";
     const syncState = async () => {
       const app = appRef.current;
-      if (!app) return;
+      if (!app || cancelled) return;
       try {
         const res = await app.callServerTool({
           name: "get_review_state",
@@ -666,6 +689,7 @@ export function App() {
             ...(currentConvId ? { conversation_id: currentConvId } : {}),
           },
         });
+        if (cancelled || prevPayloadRef.current?.reviewKey !== reviewKey) return;
         const sc = res?.structuredContent as
           | {
               reviewedKeys?: string[];
@@ -697,21 +721,40 @@ export function App() {
           }
         }
         if (sc?.reviewedKeys) {
-          setReviewedKeys(new Set(sc.reviewedKeys));
+          setReviewedKeys((prev) => {
+            if (prev.size === sc.reviewedKeys!.length && sc.reviewedKeys!.every((k) => prev.has(k))) {
+              return prev;
+            }
+            return new Set(sc.reviewedKeys);
+          });
         }
         if (Array.isArray(sc?.pendingComments)) {
-          setPendingComments(sc.pendingComments);
+          setPendingComments((prev) => {
+            if (
+              prev.length === sc.pendingComments!.length &&
+              prev.every((p, i) => p.id === sc.pendingComments![i]?.id && p.body === sc.pendingComments![i]?.body)
+            ) {
+              return prev;
+            }
+            return sc.pendingComments!;
+          });
         }
         if (sc?.stageByRepo && typeof sc.stageByRepo === "object") {
+          const curFiles = filesRef.current;
           setStageStates((prev) => {
+            let changed = false;
             const next = { ...prev };
-            for (const f of files) {
+            for (const f of curFiles) {
               const repoMap = sc.stageByRepo?.[f.repoId];
               if (repoMap) {
-                next[f.fileKey] = repoMap[f.path] ?? "clean";
+                const nextVal = repoMap[f.path] ?? "clean";
+                if (next[f.fileKey] !== nextVal) {
+                  next[f.fileKey] = nextVal;
+                  changed = true;
+                }
               }
             }
-            return next;
+            return changed ? next : prev;
           });
         }
         const latestKey = (sc?.latestReviewKey || reviewKey).trim();
@@ -725,18 +768,13 @@ export function App() {
         );
         if (diskChangedSinceLastCheck) {
           const prevFps = lastSeenFileFpsRef.current;
-          const openFileItem = selectedFileRef.current;
-          const openKey = openFileItem?.fileKey || "";
           const allKeys = new Set([
             ...Object.keys(prevFps),
             ...Object.keys(incomingFileFps),
           ]);
-          let currentFileChanged = false;
-          let otherFilesChanged = false;
           for (const fk of allKeys) {
             if (prevFps[fk] !== incomingFileFps[fk]) {
-              if (fk === openKey) currentFileChanged = true;
-              else otherFilesChanged = true;
+              changedDiskKeysRef.current.add(fk);
             }
           }
           lastSeenDiskFpRef.current = diskFp;
@@ -745,12 +783,16 @@ export function App() {
           if (diskDebounceTimerRef.current !== null) {
             window.clearTimeout(diskDebounceTimerRef.current);
           }
-          const capturedCurrentChanged = currentFileChanged;
-          const capturedOtherChanged = otherFilesChanged;
           const capturedDiskFp = diskFp;
           diskDebounceTimerRef.current = window.setTimeout(async () => {
             diskDebounceTimerRef.current = null;
+            if (prevPayloadRef.current?.reviewKey !== reviewKey) return;
+            const changedSet = new Set(changedDiskKeysRef.current);
+            changedDiskKeysRef.current.clear();
             const curOpen = selectedFileRef.current;
+            const openKey = curOpen?.fileKey || "";
+            const currentChanged = Boolean(openKey && changedSet.has(openKey));
+            const otherChanged = [...changedSet].some((fk) => fk !== openKey);
             const curScope = diffScopeRef.current;
             const openCacheKey = curOpen ? `${curOpen.fileKey}::${curScope}` : "";
             // Evict cached diffs for all OTHER files while preserving the currently open file untouched
@@ -759,14 +801,15 @@ export function App() {
               return { [openCacheKey]: cur[openCacheKey] };
             });
 
-            if (capturedOtherChanged) {
+            if (otherChanged) {
               try {
                 const refRes = await app.callServerTool({
                   name: "refresh_review",
                   arguments: { review_key: reviewKey },
                 });
+                if (prevPayloadRef.current?.reviewKey !== reviewKey) return;
                 const refPayload = refRes?.structuredContent as ReviewPayload | undefined;
-                if (refPayload) {
+                if (refPayload && refPayload.reviewKey === reviewKey) {
                   // Update review metadata & sidebar stats without touching current file's diffCache
                   prevPayloadRef.current = refPayload;
                   lastSeenDiskFpRef.current = refPayload.treeFingerprint || capturedDiskFp;
@@ -779,12 +822,12 @@ export function App() {
               } catch {
                 // Non-fatal background refresh error.
               }
-              if (!capturedCurrentChanged) {
+              if (!currentChanged) {
                 showToast("Updated other files in background.");
               }
             }
 
-            if (capturedCurrentChanged) {
+            if (currentChanged) {
               const token = `disk::${reviewKey}::${capturedDiskFp}`;
               if (dismissedUpdateTokenRef.current !== token) {
                 setStaleUpdate({
@@ -816,7 +859,7 @@ export function App() {
               reason: "review",
             });
           }
-        } else if (!diskChangedSinceLastCheck && staleUpdate?.reason === "review") {
+        } else if (!diskChangedSinceLastCheck && staleUpdateReasonRef.current === "review") {
           setStaleUpdate(null);
         }
         const pendingAgent = pendingAgentRef.current;
@@ -854,30 +897,25 @@ export function App() {
     const onFocus = () => void syncState();
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibility);
-    const pollMs = agentStatus && agentStatus.phase !== "finished" ? 3000 : 15000;
+    const pollMs = isAgentPollingFast ? 3000 : 15000;
     const pollId = window.setInterval(() => {
       if (document.visibilityState === "visible" && !showLauncher) {
         void syncState();
       }
     }, pollMs);
     return () => {
+      cancelled = true;
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
       window.clearInterval(pollId);
-      if (diskDebounceTimerRef.current !== null) {
-        window.clearTimeout(diskDebounceTimerRef.current);
-        diskDebounceTimerRef.current = null;
-      }
     };
   }, [
-    agentStatus,
-    files,
+    isAgentPollingFast,
     payload?.conversationId,
     payload?.reviewKey,
     payload?.revision,
     showLauncher,
     showToast,
-    staleUpdate?.reason,
   ]);
 
   useEffect(() => {
@@ -1608,9 +1646,11 @@ export function App() {
         document.body.style.cursor = "";
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
       };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
     },
     [sidebarWidth]
   );
@@ -1619,7 +1659,7 @@ export function App() {
     const app = appRef.current;
     if (!app || !canMessage) return;
     try {
-      await app.sendMessage({
+      const res = await app.sendMessage({
         role: "user",
         content: [
           {
@@ -1628,6 +1668,10 @@ export function App() {
           },
         ],
       });
+      if (res?.isError) {
+        showToast("Host rejected message — open Code Review in a conversation side pane.");
+        return;
+      }
       showToast("Requested fresh review guide in chat.");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Could not send message.");
@@ -1652,10 +1696,13 @@ export function App() {
       ta.style.top = "-9999px";
       ta.style.opacity = "0";
       document.body.appendChild(ta);
-      ta.select();
-      const copied = document.execCommand("copy");
-      document.body.removeChild(ta);
-      if (copied) return true;
+      try {
+        ta.select();
+        const copied = document.execCommand("copy");
+        if (copied) return true;
+      } finally {
+        document.body.removeChild(ta);
+      }
     } catch {
       // Fall through to host MCP server clipboard tool.
     }
@@ -2561,10 +2608,14 @@ export function App() {
     }
     setSendingComment(true);
     try {
-      await app.sendMessage({
+      const res = await app.sendMessage({
         role: "user",
         content: [{ type: "text", text }],
       });
+      if (res?.isError) {
+        showToast("Host rejected question — open Code Review in a conversation side pane.");
+        return;
+      }
       setCommentTarget(null);
       setCommentDraft("");
       pendingAgentRef.current = { startedAt: Date.now(), seenRunning: false };
@@ -2617,10 +2668,17 @@ export function App() {
         cur.map((item) => (item.id === qa.id ? { ...item, sending: true } : item))
       );
       try {
-        await app.sendMessage({
+        const res = await app.sendMessage({
           role: "user",
           content: [{ type: "text", text }],
         });
+        if (res?.isError) {
+          setQaNotifications((cur) =>
+            cur.map((item) => (item.id === qa.id ? { ...item, sending: false } : item))
+          );
+          showToast("Host rejected follow-up — open Code Review in a conversation side pane.");
+          return;
+        }
         pendingAgentRef.current = { startedAt: Date.now(), seenRunning: false };
         setAgentStatus({ phase: "running", text: "Agent working…" });
         showToast("Follow-up sent — answer will update this card.");
@@ -2666,23 +2724,31 @@ export function App() {
   }, [getStageState, runStageAction, selectedFile, stagingBusy]);
 
   useEffect(() => {
+    const isLauncherOpen = showLauncher || !payload || Boolean(payload.empty) || files.length === 0;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       const tag = el?.tagName;
       const isEditing =
         tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(el?.isContentEditable);
 
+      if (isLauncherOpen) {
+        if (e.key === "Escape" && showLauncher && payload && !payload.empty && files.length > 0) {
+          setShowLauncher(false);
+        }
+        return;
+      }
+
       if (e.key === "Escape") {
         if (shortcutsOpen) {
           setShortcutsOpen(false);
           return;
         }
-        if (findOpen) {
-          setFindOpen(false);
-          return;
-        }
         if (submitModalOpen) {
           setSubmitModalOpen(false);
+          return;
+        }
+        if (findOpen) {
+          setFindOpen(false);
           return;
         }
         if (chapterMenuOpen) {
@@ -4609,7 +4675,7 @@ export function App() {
               activeHintIdx={activeHintIdx}
               notesMode={notesMode}
               syncDoneWithStage={syncDoneWithStage}
-              canMessage={canMessage}
+              canMessage={canDirectMessage}
               selectedStageState={selectedStageState}
               isSelectedDone={Boolean(selectedFile && effectiveDoneKeys.has(selectedFile.fileKey))}
               stagingBusy={stagingBusy}
@@ -4673,7 +4739,8 @@ export function App() {
         staleUpdate={staleUpdate}
         agentStatus={agentStatus}
         qaNotifications={qaNotifications}
-        canMessage={canMessage}
+        canMessage={canDirectMessage}
+        isTouchDevice={isTouchDevice}
         switchingReview={switchingReview}
         onReloadUpdate={(targetKey) => {
           const isDisk = staleUpdate?.reason === "disk";

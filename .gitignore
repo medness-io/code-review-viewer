@@ -13,3 +13,6 @@ __pycache__/
 Thumbs.db
 *.swp
 *.swo
+*.tmp
+.env
+.env.*

@@ -4,6 +4,11 @@ export type StageState = "unstaged" | "staged" | "partial" | "clean";
 export type DiffScope = "head" | "unstaged" | "staged";
 export type HintKind = "focus" | "skip" | "qa";
 
+export interface ReviewHintAction {
+  label: string;
+  prompt: string;
+}
+
 export interface ReviewHint {
   line: number;
   endLine?: number;
@@ -11,6 +16,7 @@ export interface ReviewHint {
   match?: string;
   question?: string;
   text: string;
+  actions?: ReviewHintAction[];
 }
 
 export interface RepoSummary {

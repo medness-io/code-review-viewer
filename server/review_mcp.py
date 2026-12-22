@@ -20,6 +20,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 from typing import Any
 from urllib.parse import unquote, urlparse
 import urllib.request
@@ -63,19 +65,44 @@ def _reviews_store_file() -> Path:
 
 MAX_SAVED_REVIEWS = 25
 MAX_UNDO_DELETED_REVIEWS = 10
+MAX_CONV_NAME_CACHE = 256
 _DELETED_REVIEWS: dict[str, dict[str, Any]] = {}
 _CONVERSATION_NAME_CACHE: dict[str, str] = {}
+_JSON_WRITE_LOCK = threading.RLock()
 
 
-def _get_conversation_run_state(conversation_id: str | None) -> str:
-    """Best-effort lookup of Antigravity ConversationService state.runState (empty string if unavailable)."""
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        return None
+
+
+_LOCAL_HTTP_OPENER = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}),
+    _NoRedirectHandler(),
+)
+
+
+def _validate_loopback_address(addr: str) -> str | None:
+    clean = addr.strip()
+    if not clean or "/" in clean or "@" in clean or "?" in clean or "#" in clean:
+        return None
+    parsed = urlparse(f"http://{clean}")
+    host = (parsed.hostname or "").lower()
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        return None
+    if parsed.port is None:
+        return None
+    return clean
+
+
+def _fetch_local_conversation(conversation_id: str | None, timeout: float = 0.8) -> dict[str, Any] | None:
     cid = (conversation_id or "").strip()
     if not cid:
-        return ""
-    addr = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "").strip()
+        return None
+    addr = _validate_loopback_address(os.environ.get("ANTIGRAVITY_LS_ADDRESS", ""))
     csrf = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "").strip()
     if not addr or not csrf:
-        return ""
+        return None
     try:
         req = urllib.request.Request(
             f"http://{addr}/product.v1.ConversationService/GetConversation",
@@ -87,13 +114,21 @@ def _get_conversation_run_state(conversation_id: str | None) -> str:
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=0.8) as resp:
+        with _LOCAL_HTTP_OPENER.open(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
         if isinstance(data, dict):
-            st = data.get("state") if isinstance(data.get("state"), dict) else {}
-            return str(st.get("runState") or "").strip()
+            return data
     except Exception:
         pass
+    return None
+
+
+def _get_conversation_run_state(conversation_id: str | None) -> str:
+    """Best-effort lookup of Antigravity ConversationService state.runState (empty string if unavailable)."""
+    data = _fetch_local_conversation(conversation_id, timeout=0.8)
+    if isinstance(data, dict):
+        st = data.get("state") if isinstance(data.get("state"), dict) else {}
+        return str(st.get("runState") or "").strip()
     return ""
 
 
@@ -104,35 +139,21 @@ def _resolve_conversation_name(conversation_id: str | None) -> str:
         return ""
     if cid in _CONVERSATION_NAME_CACHE:
         return _CONVERSATION_NAME_CACHE[cid]
-    addr = os.environ.get("ANTIGRAVITY_LS_ADDRESS", "").strip()
-    csrf = os.environ.get("ANTIGRAVITY_CSRF_TOKEN", "").strip()
-    if not addr or not csrf:
-        return ""
-    try:
-        req = urllib.request.Request(
-            f"http://{addr}/product.v1.ConversationService/GetConversation",
-            data=json.dumps({"conversationId": cid}).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "Connect-Protocol-Version": "1",
-                "x-antigravity-csrf-token": csrf,
-            },
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=1.0) as resp:
-            data = json.loads(resp.read().decode("utf-8", errors="replace"))
-        if isinstance(data, dict):
-            ann = data.get("annotations") if isinstance(data.get("annotations"), dict) else {}
-            title = str(ann.get("title") or "").strip()
-            if not title:
-                st = data.get("state") if isinstance(data.get("state"), dict) else {}
-                summary = str(st.get("summary") or "").strip().splitlines()[0] if st.get("summary") else ""
-                title = (summary[:69].rstrip() + "…") if len(summary) > 72 else summary
+    data = _fetch_local_conversation(cid, timeout=1.0)
+    if isinstance(data, dict):
+        ann = data.get("annotations") if isinstance(data.get("annotations"), dict) else {}
+        title = str(ann.get("title") or "").strip()
+        if not title:
+            st = data.get("state") if isinstance(data.get("state"), dict) else {}
+            raw_summary = str(st.get("summary") or "").strip()
+            lines = raw_summary.splitlines()
+            summary = lines[0].strip() if lines else ""
+            title = (summary[:69].rstrip() + "…") if len(summary) > 72 else summary
+        if title:
+            if len(_CONVERSATION_NAME_CACHE) >= MAX_CONV_NAME_CACHE:
+                _CONVERSATION_NAME_CACHE.clear()
             _CONVERSATION_NAME_CACHE[cid] = title
             return title
-    except Exception:
-        pass
-    _CONVERSATION_NAME_CACHE[cid] = ""
     return ""
 
 
@@ -406,32 +427,106 @@ async def _detect_workspace_repos(ctx: Context | None) -> list[dict[str, Any]]:
 
 
 def _load_json(path: Path, default: dict[str, Any]) -> dict[str, Any]:
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
-        except Exception:
-            pass
-    return dict(default)
+    with _JSON_WRITE_LOCK:
+        if path.is_file():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+            except Exception as exc:
+                try:
+                    backup = path.with_suffix(f"{path.suffix}.corrupt")
+                    shutil.copy2(path, backup)
+                except Exception:
+                    pass
+                print(f"[code-review-viewer] Failed to parse {path}: {exc}", file=sys.stderr)
+        return copy.deepcopy(default)
 
 
 def _save_json(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    payload_text = json.dumps(data, ensure_ascii=False, indent=2)
+    with _JSON_WRITE_LOCK:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=str(path.parent),
+                prefix=f".{path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as fh:
+                tmp_path = Path(fh.name)
+                fh.write(payload_text)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, path)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
 
 def _run_git(repo_path: Path, args: list[str]) -> tuple[int, str, str]:
-    proc = subprocess.run(
-        ["git", "-C", str(repo_path), *args],
-        capture_output=True,
-        text=True,
-        errors="replace",
-        timeout=GIT_TIMEOUT_SEC,
-    )
-    return proc.returncode, proc.stdout, proc.stderr
+    env = {
+        **os.environ,
+        "GIT_OPTIONAL_LOCKS": "0",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+    try:
+        proc = subprocess.run(
+            ["git", "-c", "core.fsmonitor=false", "-c", "color.ui=false", "-C", str(repo_path), *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=GIT_TIMEOUT_SEC,
+            env=env,
+        )
+        return proc.returncode, proc.stdout, proc.stderr
+    except subprocess.TimeoutExpired:
+        return 124, "", f"git timed out after {GIT_TIMEOUT_SEC}s"
+    except OSError as exc:
+        return 127, "", str(exc)
+
+
+def _effective_base_ref(repo_root: Path, base_ref: str) -> str:
+    clean = _validate_base_ref(base_ref)
+    if clean == "HEAD":
+        rc, _, _ = _run_git(repo_root, ["rev-parse", "--verify", "HEAD"])
+        if rc != 0:
+            return EMPTY_TREE_HASH
+    return clean
+
+
+def _split_lines_strict(text: str) -> list[str]:
+    if not text:
+        return []
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return [ln[:-1] if ln.endswith("\r") else ln for ln in lines]
+
+
+def _read_bounded_bytes(target: Path, limit: int = MAX_FILE_BYTES) -> tuple[bytes, bool]:
+    with target.open("rb") as fh:
+        raw = fh.read(limit + 1)
+    if len(raw) > limit:
+        return raw[:limit], True
+    return raw, False
+
+
+def _is_binary_diff_header(diff_out: str) -> bool:
+    for ln in _split_lines_strict(diff_out):
+        if ln.startswith("@@ "):
+            return False
+        if ln.startswith("Binary files ") or ln == "GIT binary patch":
+            return True
+    return False
 
 
 def _resolve_repo_root(raw_path: str) -> Path:
@@ -488,21 +583,59 @@ def _parse_stage_state(code: str) -> str:
 
 def _get_porcelain_stage_map(repo_root: Path) -> dict[str, tuple[str, str]]:
     """Return map of rel_path -> (porcelain_XY_code, stageState) for working tree changes."""
-    rc, out, _ = _run_git(repo_root, ["-c", "core.quotepath=false", "status", "--porcelain=v1", "-uall"])
+    rc, out, _ = _run_git(repo_root, ["status", "--porcelain=v1", "-z", "-uall"])
     entries: dict[str, tuple[str, str]] = {}
-    if rc != 0:
+    if rc != 0 or not out:
         return entries
-    for line in out.splitlines():
-        if len(line) < 4:
+    parts = out.split("\x00")
+    idx = 0
+    while idx < len(parts):
+        entry = parts[idx]
+        idx += 1
+        if len(entry) < 4:
             continue
-        code = line[:2]
-        rel = line[3:]
-        if " -> " in rel:
-            rel = rel.split(" -> ", 1)[1]
-        if rel.startswith('"') and rel.endswith('"'):
-            rel = rel[1:-1]
-        entries[rel] = (code, _parse_stage_state(code))
+        code = entry[:2]
+        rel = entry[3:]
+        if code[0] in ("R", "C") or code[1] in ("R", "C"):
+            # In -z porcelain v1, renames/copies are followed by the original path NUL record
+            idx += 1
+        if rel:
+            entries[rel] = (code, _parse_stage_state(code))
     return entries
+
+
+def _parse_numstat_z(out_ns: str) -> dict[str, tuple[int, int, bool]]:
+    """Parse `git diff --numstat -z` output accurately, including renames and special characters."""
+    result: dict[str, tuple[int, int, bool]] = {}
+    if not out_ns:
+        return result
+    parts = out_ns.split("\x00")
+    idx = 0
+    while idx < len(parts):
+        rec = parts[idx]
+        idx += 1
+        if not rec:
+            continue
+        tabs = rec.split("\t", 2)
+        if len(tabs) < 3:
+            continue
+        a_raw, d_raw, path_raw = tabs
+        is_bin = a_raw == "-" or d_raw == "-"
+        try:
+            a_val = 0 if is_bin else int(a_raw)
+            d_val = 0 if is_bin else int(d_raw)
+        except ValueError:
+            a_val, d_val = 0, 0
+        if path_raw == "":
+            # Rename/copy in --numstat -z: empty path field followed by old_path\0new_path\0
+            if idx + 1 < len(parts):
+                new_path = parts[idx + 1]
+                idx += 2
+                if new_path:
+                    result[new_path] = (a_val, d_val, is_bin)
+        else:
+            result[path_raw] = (a_val, d_val, is_bin)
+    return result
 
 
 def _compute_repos_fingerprint(
@@ -523,17 +656,17 @@ def _compute_repos_fingerprint(
         try:
             root = _resolve_repo_root(rpath)
             head = _git_head_short(root)
+            eff_ref = _effective_base_ref(root, base_ref)
             porcelain = _get_porcelain_stage_map(root)
             stage_by_repo[rid] = {rel: st for rel, (_code, st) in porcelain.items()}
             rc_ns, out_ns, _ = _run_git(
-                root, ["-c", "core.quotepath=false", "diff", base_ref, "--numstat"]
+                root, ["diff", "--no-ext-diff", "--no-textconv", eff_ref, "--numstat", "-z", "--"]
             )
-            numstat_by_rel: dict[str, str] = {}
-            if rc_ns == 0 and out_ns:
-                for line in out_ns.splitlines():
-                    parts = line.split("\t")
-                    if len(parts) == 3:
-                        numstat_by_rel[parts[2]] = f"{parts[0]}:{parts[1]}"
+            parsed_ns = _parse_numstat_z(out_ns) if rc_ns == 0 and out_ns else {}
+            numstat_by_rel = {
+                rel: ("-:-" if is_bin else f"{a}:{d}")
+                for rel, (a, d, is_bin) in parsed_ns.items()
+            }
             hasher.update(f"repo:{rid}:{head}:{base_ref}\n".encode("utf-8"))
             if rc_ns == 0 and out_ns:
                 hasher.update(out_ns.encode("utf-8", errors="replace"))
@@ -542,10 +675,12 @@ def _compute_repos_fingerprint(
             for rel in all_rels:
                 size = -1
                 try:
-                    p = root / rel
-                    if p.is_file():
-                        size = p.stat().st_size
-                except OSError:
+                    raw_target = root / rel
+                    if not raw_target.is_symlink():
+                        _, safe_target = _safe_file_path(root, rel)
+                        if safe_target.is_file():
+                            size = safe_target.stat().st_size
+                except (OSError, ValueError):
                     pass
                 ns = numstat_by_rel.get(rel, "")
                 file_fps[f"{rid}::{rel}"] = f"{head}:{size}:{ns}"
@@ -558,32 +693,31 @@ def _compute_repos_fingerprint(
 def _get_repo_status_map(repo_root: Path, base_ref: str = "HEAD") -> dict[str, dict[str, Any]]:
     """Return map of rel_path -> {gitKind, stageState, added, deleted, isBinary}."""
     base_ref = _validate_base_ref(base_ref)
+    eff_ref = _effective_base_ref(repo_root, base_ref)
     result: dict[str, dict[str, Any]] = {}
     porcelain = _get_porcelain_stage_map(repo_root)
 
-    rc_ns, out_ns, _ = _run_git(repo_root, ["-c", "core.quotepath=false", "diff", base_ref, "--numstat"])
-    numstat: dict[str, tuple[int, int, bool]] = {}
-    if rc_ns == 0:
-        for line in out_ns.splitlines():
-            parts = line.split("\t")
-            if len(parts) == 3:
-                a_raw, d_raw, path_raw = parts
-                is_bin = a_raw == "-" or d_raw == "-"
-                a_val = 0 if is_bin else int(a_raw)
-                d_val = 0 if is_bin else int(d_raw)
-                numstat[path_raw] = (a_val, d_val, is_bin)
+    rc_ns, out_ns, _ = _run_git(
+        repo_root, ["diff", "--no-ext-diff", "--no-textconv", eff_ref, "--numstat", "-z", "--"]
+    )
+    numstat = _parse_numstat_z(out_ns) if rc_ns == 0 and out_ns else {}
 
     if base_ref == "HEAD":
         for rel, (code, stage_state) in porcelain.items():
             if code == "??":
-                target = repo_root / rel
                 is_bin = False
                 added = 0
-                if target.is_file():
-                    raw = target.read_bytes()[:MAX_FILE_BYTES]
-                    is_bin = b"\x00" in raw
-                    if not is_bin:
-                        added = len(raw.decode("utf-8", errors="replace").splitlines())
+                raw_target = repo_root / rel
+                if not raw_target.is_symlink():
+                    try:
+                        _, target = _safe_file_path(repo_root, rel)
+                        if target.is_file():
+                            raw, _ = _read_bounded_bytes(target, MAX_FILE_BYTES)
+                            is_bin = b"\x00" in raw[:8192]
+                            if not is_bin:
+                                added = len(_split_lines_strict(raw.decode("utf-8", errors="replace")))
+                    except (OSError, ValueError):
+                        pass
                 result[rel] = {
                     "gitKind": "NEW",
                     "stageState": stage_state,
@@ -612,15 +746,26 @@ def _get_repo_status_map(repo_root: Path, base_ref: str = "HEAD") -> dict[str, d
                 }
     else:
         rc_ns2, out_ns2, _ = _run_git(
-            repo_root, ["-c", "core.quotepath=false", "diff", base_ref, "--name-status"]
+            repo_root, ["diff", "--no-ext-diff", "--no-textconv", eff_ref, "--name-status", "-z", "--"]
         )
-        if rc_ns2 == 0:
-            for line in out_ns2.splitlines():
-                parts = line.split("\t")
-                if len(parts) < 2:
+        if rc_ns2 == 0 and out_ns2:
+            tokens = out_ns2.split("\x00")
+            idx = 0
+            while idx < len(tokens):
+                st_code = tokens[idx]
+                idx += 1
+                if not st_code or idx >= len(tokens):
                     continue
-                st_code = parts[0]
-                rel = parts[-1]
+                if st_code.startswith(("R", "C")):
+                    if idx + 1 >= len(tokens):
+                        break
+                    rel = tokens[idx + 1]
+                    idx += 2
+                else:
+                    rel = tokens[idx]
+                    idx += 1
+                if not rel:
+                    continue
                 a_val, d_val, is_bin = numstat.get(rel, (0, 0, False))
                 git_kind = "NEW" if st_code.startswith("A") else "DEL" if st_code.startswith("D") else "MOD"
                 stage_state = porcelain[rel][1] if rel in porcelain else "clean"
@@ -643,7 +788,7 @@ def parse_unified_diff(diff_text: str, max_lines: int = MAX_FILE_LINES) -> tuple
     in_hunk = False
     truncated = False
 
-    for raw in diff_text.splitlines():
+    for raw in _split_lines_strict(diff_text):
         if raw.startswith("@@ "):
             m = re.match(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@", raw)
             if m:
@@ -684,13 +829,12 @@ def _read_disk_as_rows(
     row_type: str,
 ) -> tuple[list[list[Any]], bool, bool]:
     """Read a file from disk into diff rows (`a` or `c`). Returns (rows, is_binary, truncated)."""
-    if not target.is_file():
+    if target.is_symlink() or not target.is_file():
         return [], False, False
-    raw_bytes = target.read_bytes()
+    raw_bytes, truncated = _read_bounded_bytes(target, MAX_FILE_BYTES)
     if b"\x00" in raw_bytes[:8192]:
         return [], True, False
-    truncated = len(raw_bytes) > MAX_FILE_BYTES
-    lines = raw_bytes[:MAX_FILE_BYTES].decode("utf-8", errors="replace").splitlines()
+    lines = _split_lines_strict(raw_bytes.decode("utf-8", errors="replace"))
     if len(lines) > MAX_FILE_LINES:
         lines = lines[:MAX_FILE_LINES]
         truncated = True
@@ -758,11 +902,12 @@ def compute_file_diff(
                 [],
                 scope_note="No staged changes in this file yet.",
             )
-        has_head = _run_git(repo_root, ["rev-parse", "--verify", "HEAD"])[0] == 0
-        cached_ref = "HEAD" if has_head else EMPTY_TREE_HASH
-        rc, diff_out, _ = _run_git(repo_root, ["diff", "-U99999", "--cached", cached_ref, "--", rel_norm])
+        cached_ref = _effective_base_ref(repo_root, "HEAD")
+        rc, diff_out, _ = _run_git(
+            repo_root, ["diff", "--no-ext-diff", "--no-textconv", "-U99999", "--cached", cached_ref, "--", rel_norm]
+        )
         if rc == 0 and diff_out.strip():
-            is_binary = "Binary files " in diff_out[:400] or "GIT binary patch" in diff_out[:400]
+            is_binary = _is_binary_diff_header(diff_out)
             git_kind = "NEW" if xy_code.startswith("A") else "DEL" if xy_code.startswith("D") else "MOD"
             if is_binary:
                 return _diff_response(repo_root, rel_norm, git_kind, "staged", [], is_binary=True)
@@ -790,9 +935,11 @@ def compute_file_diff(
                 else "No unstaged changes in this file."
             )
             return _diff_response(repo_root, rel_norm, "CLEAN", "unstaged", [], scope_note=note)
-        rc, diff_out, _ = _run_git(repo_root, ["diff", "-U99999", "--", rel_norm])
+        rc, diff_out, _ = _run_git(
+            repo_root, ["diff", "--no-ext-diff", "--no-textconv", "-U99999", "--", rel_norm]
+        )
         if rc == 0 and diff_out.strip():
-            is_binary = "Binary files " in diff_out[:400] or "GIT binary patch" in diff_out[:400]
+            is_binary = _is_binary_diff_header(diff_out)
             git_kind = "DEL" if xy_code.endswith("D") else "MOD"
             if is_binary:
                 return _diff_response(repo_root, rel_norm, git_kind, "unstaged", [], is_binary=True)
@@ -814,9 +961,12 @@ def compute_file_diff(
             repo_root, rel_norm, "NEW", "head", rows, is_binary=is_bin, truncated=truncated
         )
 
-    rc, diff_out, _ = _run_git(repo_root, ["diff", "-U99999", base_ref, "--", rel_norm])
+    eff_ref = _effective_base_ref(repo_root, base_ref)
+    rc, diff_out, _ = _run_git(
+        repo_root, ["diff", "--no-ext-diff", "--no-textconv", "-U99999", eff_ref, "--", rel_norm]
+    )
     if rc == 0 and diff_out.strip():
-        is_binary = "Binary files " in diff_out[:400] or "GIT binary patch" in diff_out[:400]
+        is_binary = _is_binary_diff_header(diff_out)
         git_kind = meta["gitKind"] if meta else "MOD"
         if is_binary:
             return _diff_response(repo_root, rel_norm, git_kind, "head", [], is_binary=True)
@@ -902,6 +1052,20 @@ def _normalize_hints(raw_hints: Any) -> list[dict[str, Any]]:
         question_str = str(item.get("question") or "").strip()
         if question_str:
             hint["question"] = question_str[:240]
+        raw_actions = item.get("actions")
+        if isinstance(raw_actions, list):
+            actions: list[dict[str, str]] = []
+            for act in raw_actions:
+                if not isinstance(act, dict):
+                    continue
+                label = str(act.get("label") or "").strip()
+                prompt = str(act.get("prompt") or "").strip()
+                if label and prompt:
+                    actions.append({"label": label[:48], "prompt": prompt[:500]})
+                    if len(actions) >= 2:
+                        break
+            if actions:
+                hint["actions"] = actions
         out.append(hint)
     return out
 
@@ -2116,12 +2280,14 @@ def copy_to_clipboard(text: str) -> CallToolResult:
             if shutil.which(candidate[0]):
                 cmds.append(candidate)
 
+    encoded = text.encode("utf-16le") if sys.platform == "win32" else text.encode("utf-8")
     for cmd in cmds:
         try:
             proc = subprocess.run(
                 cmd,
-                input=text.encode("utf-8"),
-                capture_output=True,
+                input=encoded,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
                 timeout=5,
                 check=False,
             )
@@ -2143,6 +2309,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", default=None)
     args, _ = parser.parse_known_args()
-    if args.data_dir:
+    if args.data_dir and "${" not in args.data_dir:
         DATA_DIR = Path(args.data_dir).expanduser()
     mcp.run(show_banner=False)

@@ -508,8 +508,94 @@ def test_file_uri_to_path() -> None:
     assert mod._file_uri_to_path("file://fileserver/share/repo") == "//fileserver/share/repo"
 
 
+def test_normalize_hints_actions() -> None:
+    hints = mod._normalize_hints(
+        [
+            {
+                "line": 12,
+                "kind": "qa",
+                "question": "Should we drop the limit?",
+                "text": "Yes, removing it is safe here.",
+                "actions": [
+                    {"label": "Remove limit", "prompt": "Please remove MAX_LEN check."},
+                    {"label": "", "prompt": "ignored"},
+                    {"label": "Keep limit", "prompt": "Keep it as-is."},
+                    {"label": "Third option", "prompt": "Should be capped at 2."},
+                ],
+            }
+        ]
+    )
+    assert len(hints) == 1
+    assert hints[0]["actions"] == [
+        {"label": "Remove limit", "prompt": "Please remove MAX_LEN check."},
+        {"label": "Keep limit", "prompt": "Keep it as-is."},
+    ]
+
+
+def test_security_and_git_edge_cases() -> None:
+    # Loopback address validation for CSRF-authenticated local HTTP calls
+    assert mod._validate_loopback_address("127.0.0.1:4242") == "127.0.0.1:4242"
+    assert mod._validate_loopback_address("localhost:8080") == "localhost:8080"
+    assert mod._validate_loopback_address("[::1]:9000") == "[::1]:9000"
+    assert mod._validate_loopback_address("evil.example:4242") is None
+    assert mod._validate_loopback_address("127.0.0.1@evil.example:4242") is None
+    assert mod._validate_loopback_address("127.0.0.1:4242/foo") is None
+    assert mod._validate_loopback_address("localhost") is None
+
+    # Strict line splitting preserves Unicode line separators inside diff lines
+    diff_u2028 = "@@ -1,1 +1,1 @@\n-old\u2028line\r\n+new\u2028line\r\n"
+    rows, trunc = mod.parse_unified_diff(diff_u2028)
+    assert not trunc
+    assert rows == [["d", 1, None, "old\u2028line"], ["a", None, 1, "new\u2028line"]]
+
+    # Binary header detection works even after long headers (>400 chars)
+    long_path = "a/" + ("very_long_dir_name/" * 25) + "image.png"
+    long_bin_diff = f"diff --git {long_path} b/{long_path[2:]}\nindex 111..222 100644\nBinary files {long_path} and b/{long_path[2:]} differ\n"
+    assert mod._is_binary_diff_header(long_bin_diff) is True
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        # Corrupt JSON backup + atomic save
+        bad_json = tmp_path / "state.json"
+        bad_json.write_text("{corrupt", encoding="utf-8")
+        loaded = mod._load_json(bad_json, {"reviewed": {}})
+        assert loaded == {"reviewed": {}}
+        assert bad_json.with_suffix(".json.corrupt").is_file()
+        mod._save_json(bad_json, {"reviewed": {"k": ["f"]}})
+        assert mod._load_json(bad_json, {}) == {"reviewed": {"k": ["f"]}}
+
+        # Unborn repo (0 commits) + filename with spaces & " -> " + untracked symlink escape
+        unborn = tmp_path / "unborn"
+        unborn.mkdir()
+        _git(unborn, "init")
+        _git(unborn, "config", "user.email", "test@example.com")
+        _git(unborn, "config", "user.name", "Test")
+        weird_name = "a -> b file.txt"
+        (unborn / weird_name).write_text("hello\nworld\n", encoding="utf-8")
+        _git(unborn, "add", weird_name)
+        status_map = mod._get_repo_status_map(unborn, "HEAD")
+        assert weird_name in status_map
+        assert status_map[weird_name]["added"] == 2
+        diff_head = mod.compute_file_diff(str(unborn), weird_name, base_ref="HEAD", scope="head")
+        assert diff_head["added"] == 2
+        diff_staged = mod.compute_file_diff(str(unborn), weird_name, base_ref="HEAD", scope="staged")
+        assert diff_staged["added"] == 2
+
+        # Untracked symlink pointing outside repo is ignored safely (not read)
+        secret = tmp_path / "outside_secret.txt"
+        secret.write_text("TOP_SECRET\n", encoding="utf-8")
+        link = unborn / "escape_link.txt"
+        link.symlink_to(secret)
+        status_with_link = mod._get_repo_status_map(unborn, "HEAD")
+        assert status_with_link["escape_link.txt"]["added"] == 0
+        rows_link, is_bin_link, _ = mod._read_disk_as_rows(link, "a")
+        assert rows_link == [] and is_bin_link is False
+
+
 if __name__ == "__main__":
     test_parse_unified_diff()
     test_file_uri_to_path()
+    test_normalize_hints_actions()
+    test_security_and_git_edge_cases()
     test_end_to_end_git_repo_and_security()
     print("ALL SERVER TESTS PASSED")
