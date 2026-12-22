@@ -149,6 +149,10 @@ Run `/interactive-code-review` or ask Antigravity in any conversation:
 
 You can also open **Code Review Viewer** directly from Antigravity's side pane **`+`** menu or left sidebar to inspect raw workspace diffs or revisit saved reviews grouped by project.
 
+<p align="center">
+  <img src="./assets/feature-launcher.png" alt="Project-Grouped Review Launcher" width="640" />
+</p>
+
 ---
 
 ## Keyboard Shortcuts
