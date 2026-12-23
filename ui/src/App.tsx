@@ -9,6 +9,7 @@ import { ChapterOverview } from "./components/ChapterOverview";
 import { DiffTable } from "./components/DiffTable";
 import { LauncherView } from "./components/LauncherView";
 import { ReviewMobileDock, SidebarMobileDock } from "./components/MobileDock";
+import { QuickGuideCard, QuickGuideSettings, useQuickGuide } from "./components/QuickGuide";
 import { ReviewIntro } from "./components/ReviewIntro";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { ToastStack } from "./components/ToastStack";
@@ -26,12 +27,13 @@ import {
   IconFileFull,
   IconHint,
   IconKeyboard,
+  IconLayoutSplit,
+  IconLayoutUnified,
   IconPlus,
   IconRefresh,
   IconSettings,
   IconSidebarLeft,
   IconSkipForward,
-  IconSliders,
   IconSwitch,
   IconWrap,
 } from "./components/Icons";
@@ -97,6 +99,7 @@ import type {
   ReviewFileItem,
   ReviewPayload,
   StageState,
+  ViewerSettings,
 } from "./types";
 
 function normalizeRootPath(p: string): string {
@@ -122,6 +125,7 @@ export function App() {
   const sidebarScrollRef = useRef<HTMLDivElement | null>(null);
   const lastActiveTargetRef = useRef<ActiveViewTarget | null>(null);
   const findInputRef = useRef<HTMLInputElement | null>(null);
+  const quickGuideHydrateRef = useRef<(settings?: ViewerSettings | null) => void>(() => {});
 
   const [payload, setPayload] = useState<ReviewPayload | null>(null);
   const [loadingInitial, setLoadingInitial] = useState(true);
@@ -379,6 +383,7 @@ export function App() {
       if (typeof next.settings.showShortcutBadges === "boolean") {
         setShowShortcutBadges(next.settings.showShortcutBadges);
       }
+      quickGuideHydrateRef.current(next.settings);
     }
     const nextStages: Record<string, StageState> = {};
     for (const f of next?.files ?? []) {
@@ -1237,6 +1242,40 @@ export function App() {
       // Optimistic toggle remains active in session.
     }
   }, [showShortcutBadges, showToast]);
+
+  const quickGuideContext = useMemo(
+    () => ({
+      isTouchDevice,
+      isDualPane,
+      sidebarCollapsed,
+      isLauncherOpen: showLauncher || !payload || Boolean(payload.empty) || files.length === 0,
+      hasOverlayOpen: Boolean(
+        commentTarget || submitModalOpen || shortcutsOpen || settingsOpen || chapterMenuOpen
+      ),
+      activeTargetKind: activeTarget?.kind ?? null,
+    }),
+    [
+      activeTarget?.kind,
+      chapterMenuOpen,
+      commentTarget,
+      files.length,
+      isDualPane,
+      isTouchDevice,
+      payload,
+      settingsOpen,
+      shortcutsOpen,
+      showLauncher,
+      sidebarCollapsed,
+      submitModalOpen,
+    ]
+  );
+
+  const quickGuide = useQuickGuide({
+    appRef,
+    showToast,
+    context: quickGuideContext,
+  });
+  quickGuideHydrateRef.current = quickGuide.hydrateFromSettings;
 
   const toggleAutoAdvanceOnDone = useCallback(async () => {
     const nextVal = !autoAdvanceOnDone;
@@ -3555,8 +3594,20 @@ export function App() {
                 <div className="switch-thumb" />
               </div>
             </div>
+            <QuickGuideSettings
+              enabled={quickGuide.enabled}
+              onToggle={() => void quickGuide.toggleEnabled()}
+              onReset={() => void quickGuide.resetTips()}
+            />
           </div>
         )}
+
+        <QuickGuideCard
+          active={quickGuide.activeStep}
+          placement="anchored"
+          onDismiss={(id) => void quickGuide.markSeen(id)}
+          onDisableAll={() => void quickGuide.toggleEnabled()}
+        />
 
         <div
           ref={sidebarScrollRef}
@@ -3947,17 +3998,17 @@ export function App() {
                   ⇧S
                 </kbd>
               </button>
-
-              <button
-                type="button"
-                className={`icon-btn ${!controlsCollapsed ? "icon-btn-active" : ""}`}
-                onClick={() => setControlsCollapsed((v) => !v)}
-                title={controlsCollapsed ? "Show view controls (z)" : "Hide view controls (z)"}
-                aria-expanded={!controlsCollapsed}
-                aria-label="Toggle view controls"
-              >
-                <IconSliders />
-              </button>
+              {!showMobileDock && (
+                <button
+                  type="button"
+                  className={`icon-btn ${shortcutsOpen ? "icon-btn-active" : ""}`}
+                  onClick={() => setShortcutsOpen((v) => !v)}
+                  title="Keyboard shortcuts (?)"
+                  aria-label="Keyboard shortcuts"
+                >
+                  <IconKeyboard />
+                </button>
+              )}
             </div>
           </div>
 
@@ -3998,6 +4049,17 @@ export function App() {
                   </button>
                 );
               })}
+              <button
+                type="button"
+                className={`dash-controls-toggle ${!controlsCollapsed ? "dash-controls-toggle-open" : ""}`}
+                onClick={() => setControlsCollapsed((v) => !v)}
+                title={controlsCollapsed ? "Show view controls (z)" : "Hide view controls (z)"}
+                aria-expanded={!controlsCollapsed}
+                aria-label="Toggle view controls"
+              >
+                {controlsCollapsed ? <IconChevronDown size={13} /> : <IconChevronUp size={13} />}
+                <kbd className="btn-kbd desktop-kbd">z</kbd>
+              </button>
             </div>
           )}
 
@@ -4072,7 +4134,6 @@ export function App() {
                             id: "unstaged",
                             label: selectedStageState === "partial" ? "Unstaged ●" : "Unstaged",
                           },
-                          { id: "staged", label: "Staged" },
                         ] as Array<{ id: DiffScope; label: string }>
                       ).map((sc) => (
                         <button
@@ -4088,9 +4149,7 @@ export function App() {
                           title={
                             sc.id === "head"
                               ? "All working tree changes vs base ref (u)"
-                              : sc.id === "unstaged"
-                                ? "Only unstaged working tree delta (u)"
-                                : "Only staged index changes"
+                              : "Only unstaged working tree delta (u)"
                           }
                         >
                           {sc.label}
@@ -4118,12 +4177,28 @@ export function App() {
                                 ? "Force 1-column unified diff"
                                 : "Force side-by-side split diff"
                           }
+                          aria-label={
+                            mode === "auto"
+                              ? `Auto layout (${effectiveLayout === "split" ? "2-column" : "1-column"})`
+                              : mode === "unified"
+                                ? "1-column unified diff"
+                                : "2-column split diff"
+                          }
                         >
-                          {mode === "auto"
-                            ? `Auto (${effectiveLayout === "split" ? "Split" : "1-col"})`
-                            : mode === "unified"
-                              ? "1-col"
-                              : "Split"}
+                          {mode === "auto" ? (
+                            <>
+                              Auto
+                              {effectiveLayout === "split" ? (
+                                <IconLayoutSplit size={13} />
+                              ) : (
+                                <IconLayoutUnified size={13} />
+                              )}
+                            </>
+                          ) : mode === "unified" ? (
+                            <IconLayoutUnified size={14} />
+                          ) : (
+                            <IconLayoutSplit size={14} />
+                          )}
                         </button>
                       ))}
                     </div>
@@ -4288,15 +4363,6 @@ export function App() {
                         <IconExternal />
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className={`icon-btn ${shortcutsOpen ? "icon-btn-active" : ""}`}
-                      onClick={() => setShortcutsOpen((v) => !v)}
-                      title="Keyboard shortcuts (?)"
-                      aria-label="Keyboard shortcuts"
-                    >
-                      <IconKeyboard />
-                    </button>
                   </div>
                 </>
               ) : (
@@ -4306,15 +4372,6 @@ export function App() {
                     <kbd className="kbd">]</kbd> chapters · <kbd className="kbd">g</kbd> next
                     undone · <kbd className="kbd">?</kbd> shortcuts
                   </span>
-                  <button
-                    type="button"
-                    className={`icon-btn ${shortcutsOpen ? "icon-btn-active" : ""}`}
-                    onClick={() => setShortcutsOpen((v) => !v)}
-                    title="Keyboard shortcuts (?)"
-                    aria-label="Keyboard shortcuts"
-                  >
-                    <IconKeyboard />
-                  </button>
                 </div>
               )}
             </div>
@@ -4733,6 +4790,14 @@ export function App() {
             />
           )}
       </main>
+
+      <QuickGuideCard
+        active={quickGuide.activeStep}
+        placement="floating"
+        withMobileDockOffset={showMobileDock}
+        onDismiss={(id) => void quickGuide.markSeen(id)}
+        onDisableAll={() => void quickGuide.toggleEnabled()}
+      />
 
       <ToastStack
         toast={toast}

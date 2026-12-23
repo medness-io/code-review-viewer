@@ -196,3 +196,18 @@ export const IconAsk = ({ size = 16, className }: IconProps) => (
     <circle cx="8" cy="11.6" r="0.65" fill="currentColor" stroke="none" />
   </svg>
 );
+
+export const IconLayoutUnified = ({ size = 14, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <rect x="2.25" y="2.5" width="11.5" height="11" rx="1.6" />
+    <path d="M4.75 6h6.5M4.75 8.5h6.5M4.75 11h4.5" />
+  </svg>
+);
+
+export const IconLayoutSplit = ({ size = 14, className }: IconProps) => (
+  <svg {...base(size)} className={className}>
+    <rect x="2.25" y="2.5" width="11.5" height="11" rx="1.6" />
+    <path d="M8 2.5v11" />
+    <path d="M4.25 6h2M4.25 9h2M9.75 6h2M9.75 9h2" />
+  </svg>
+);

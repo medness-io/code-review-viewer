@@ -112,6 +112,9 @@ export interface ViewerSettings {
   mobileHand?: "left" | "right";
   groupReviewsByProject?: boolean;
   showShortcutBadges?: boolean;
+  onboardingEnabled?: boolean;
+  onboardingSeenDesktop?: string[];
+  onboardingSeenMobile?: string[];
 }
 
 export interface UsageStats {

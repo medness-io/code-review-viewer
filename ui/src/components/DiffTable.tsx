@@ -362,8 +362,10 @@ export function DiffTable({
                     aria-selected={!isAskMode}
                     className={`segmented-btn ${!isAskMode ? "segmented-btn-active" : ""}`}
                     onClick={() => onSwitchComposerMode("comment")}
+                    title="Comment mode (c)"
                   >
                     Comment
+                    <kbd className="btn-kbd desktop-kbd">c</kbd>
                   </button>
                   <button
                     type="button"
@@ -371,8 +373,10 @@ export function DiffTable({
                     aria-selected={isAskMode}
                     className={`segmented-btn ${isAskMode ? "segmented-btn-active" : ""}`}
                     onClick={() => onSwitchComposerMode("ask")}
+                    title="Ask why mode (a)"
                   >
                     Ask why
+                    <kbd className="btn-kbd desktop-kbd">a</kbd>
                   </button>
                 </div>
               )}

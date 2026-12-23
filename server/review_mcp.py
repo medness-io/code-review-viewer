@@ -245,9 +245,9 @@ def _make_saved_review_record(
         explicit=project_name or payload.get("projectName"),
     )
     resolved_conv_name = (
-        conversation_name
+        _resolve_conversation_name(conversation_id)
+        or conversation_name
         or payload.get("conversationName")
-        or _resolve_conversation_name(conversation_id)
         or ""
     ).strip()
     return {
@@ -313,11 +313,12 @@ def _list_recent_reviews() -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for r in ordered:
         conv_name = str(r.get("conversationName") or "").strip()
-        if not conv_name and r.get("conversationId"):
+        if r.get("conversationId"):
             resolved = _resolve_conversation_name(str(r.get("conversationId")))
-            if resolved:
+            if resolved and resolved != conv_name:
                 r["conversationName"] = resolved
                 conv_name = resolved
+                dirty = True
                 dirty = True
         out.append(
             {
@@ -385,6 +386,28 @@ def _file_uri_to_path(uri: str) -> str:
     if re.match(r"^/[A-Za-z]:/", path):
         return path[1:]
     return path
+
+
+async def _detect_workspace_project_name(ctx: Context | None) -> str:
+    """Resolve the active Antigravity workspace/project name from MCP client roots."""
+    if ctx is None:
+        return ""
+    try:
+        session = getattr(ctx, "session", None)
+        if session and hasattr(session, "list_roots"):
+            roots_res = await session.list_roots()
+            for root in getattr(roots_res, "roots", []) or []:
+                name = str(getattr(root, "name", "") or "").strip()
+                if name and not name.startswith("file://"):
+                    return name
+                uri = str(getattr(root, "uri", "") or "").strip()
+                if uri.startswith("file://"):
+                    folder = Path(_file_uri_to_path(uri)).name.strip()
+                    if folder:
+                        return folder
+    except Exception:
+        pass
+    return ""
 
 
 async def _detect_workspace_repos(ctx: Context | None) -> list[dict[str, Any]]:
@@ -1077,12 +1100,28 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "mobileHand": "right",
     "groupReviewsByProject": False,
     "showShortcutBadges": True,
+    "onboardingEnabled": True,
+    "onboardingSeenDesktop": [],
+    "onboardingSeenMobile": [],
 }
+
+
+def _clean_onboarding_seen(raw: Any) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw:
+        s = str(item or "").strip()
+        if s and s not in out:
+            out.append(s[:48])
+            if len(out) >= 20:
+                break
+    return out
 
 
 def _load_settings(state: dict[str, Any]) -> dict[str, Any]:
     raw = state.get("settings")
-    merged = dict(DEFAULT_SETTINGS)
+    merged = copy.deepcopy(DEFAULT_SETTINGS)
     if isinstance(raw, dict):
         if "syncDoneWithStage" in raw:
             merged["syncDoneWithStage"] = bool(raw["syncDoneWithStage"])
@@ -1096,6 +1135,12 @@ def _load_settings(state: dict[str, Any]) -> dict[str, Any]:
             merged["groupReviewsByProject"] = bool(raw["groupReviewsByProject"])
         if "showShortcutBadges" in raw:
             merged["showShortcutBadges"] = bool(raw["showShortcutBadges"])
+        if "onboardingEnabled" in raw:
+            merged["onboardingEnabled"] = bool(raw["onboardingEnabled"])
+        if "onboardingSeenDesktop" in raw:
+            merged["onboardingSeenDesktop"] = _clean_onboarding_seen(raw["onboardingSeenDesktop"])
+        if "onboardingSeenMobile" in raw:
+            merged["onboardingSeenMobile"] = _clean_onboarding_seen(raw["onboardingSeenMobile"])
     return merged
 
 
@@ -1782,10 +1827,11 @@ async def open_review_guide(
         store = _load_reviews_store()
         store.get("reviews", {}).pop(old_conv_key, None)
         _save_json(_reviews_store_file(), store)
+    detected_project_name = await _detect_workspace_project_name(ctx)
     _save_review_record(
         payload,
         conversation_id=conv_id,
-        project_name=project_name,
+        project_name=detected_project_name or project_name,
         conversation_name=conversation_name,
     )
     public = _strip_raw_input(payload)
@@ -1900,6 +1946,12 @@ def save_settings(settings: dict[str, Any]) -> CallToolResult:
             current["groupReviewsByProject"] = bool(settings["groupReviewsByProject"])
         if "showShortcutBadges" in settings:
             current["showShortcutBadges"] = bool(settings["showShortcutBadges"])
+        if "onboardingEnabled" in settings:
+            current["onboardingEnabled"] = bool(settings["onboardingEnabled"])
+        if "onboardingSeenDesktop" in settings:
+            current["onboardingSeenDesktop"] = _clean_onboarding_seen(settings["onboardingSeenDesktop"])
+        if "onboardingSeenMobile" in settings:
+            current["onboardingSeenMobile"] = _clean_onboarding_seen(settings["onboardingSeenMobile"])
     state["settings"] = current
     _save_json(_state_file(), state)
     return CallToolResult(

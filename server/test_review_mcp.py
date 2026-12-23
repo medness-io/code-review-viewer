@@ -591,6 +591,24 @@ def test_security_and_git_edge_cases() -> None:
         rows_link, is_bin_link, _ = mod._read_disk_as_rows(link, "a")
         assert rows_link == [] and is_bin_link is False
 
+        # Onboarding settings persistence (separate desktop & mobile seen tracks)
+        prev_data_dir = mod.DATA_DIR
+        try:
+            mod.DATA_DIR = tmp_path / "onboarding_data"
+            saved_onb = mod.save_settings(
+                {
+                    "onboardingEnabled": True,
+                    "onboardingSeenDesktop": ["desktop_sidebar", "desktop_sidebar", "desktop_intro"],
+                    "onboardingSeenMobile": ["mobile_tree"],
+                }
+            )
+            onb_sc = (saved_onb.structured_content or {}).get("settings") or {}
+            assert onb_sc["onboardingEnabled"] is True
+            assert onb_sc["onboardingSeenDesktop"] == ["desktop_sidebar", "desktop_intro"]
+            assert onb_sc["onboardingSeenMobile"] == ["mobile_tree"]
+        finally:
+            mod.DATA_DIR = prev_data_dir
+
 
 if __name__ == "__main__":
     test_parse_unified_diff()

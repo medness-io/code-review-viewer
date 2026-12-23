@@ -26,7 +26,9 @@ https://github.com/user-attachments/assets/9e38408d-7a99-4890-b9e8-d579b1f639fc
 
 ## Why This Exists
 
-Working with AI coding agents changes how software gets built, and standard review UIs haven't caught up:
+The hype about AI agents shipping production software completely hands-off doesn't hold up in real codebases. Our role is shifting from typing every line to **owning the architecture and taking care of the software** — treating an agent like a junior or mid-level developer whose work you still inspect, understand, and stand behind so you aren't silently accumulating technical debt.
+
+When Antigravity moved from 1.0 to 2.0, the one thing I kept opening a separate IDE for was simply **seeing the whole change in context** — how the code is structured, whether it's architecturally sound, and why each piece changed. I didn't want a wall-of-text summary; I wanted the agent to break its work into logical pieces, show the actual code, and explain its choices right alongside the diff. Code Review Viewer is my answer to that gap:
 
 1. **Multi-workspace blindness:** In multi-repo projects, reviewing changes directly in Antigravity mixes files together or misses uncommitted changes outside the primary workspace. It's hard to see what actually changed and where.
 2. **Structure matters more than filenames:** A class or file name alone rarely tells you if code landed in the right package or architectural layer. Seeing the **full changes tree** — grouped by repository and directory — is the fastest way to verify that the code is properly organized.
@@ -43,7 +45,7 @@ Everything runs **100% locally** with zero configuration and no external service
 - **Multi-Repo Tree + Chapter Walkthrough (`t`):** Switch instantly between the full directory **Tree** (grouped by repository) and **Chapters** (`Overview → Core Logic → Plumbing / Infra / Tests`) with a Review Intro landing page, clickable chapter picker, and segmented dash stepper.
 - **Conversation-Aware Review Guide (`/interactive-code-review`):** Synthesizes uncommitted or branch diffs in a subagent (keeping your main chat context clean) into logical chapters, 2-level per-file notes (`r` / `Shift+R`), and sparse inline **focus / skip hints** (`h` / `i`). Supports **incremental patching** after review fixes without rebuilding from scratch.
 - **Inline Q&A (`a` / `q` / `Shift+Q`):** Ask the agent *why* on any diff line, expand and follow up directly inside a floating Q&A toast, and have the answer patched inline onto the referenced line.
-- **Smart Diff Navigation, Background Refresh & Live Git Staging:** Lazy-loads `git diff -U99999` across `vs HEAD`, `Unstaged`, and `Staged` scopes; skips mechanical noise (`Shift+N` / `Shift+P`); unfolds folded context (`Shift+↑`/`↓`); silently refreshes non-active files in the background while prompting only when the open file changes on disk (`l`); and optionally syncs **Done** with `git add` / `git reset`.
+- **Smart Diff Navigation, Background Refresh & Live Git Staging:** Lazy-loads `git diff -U99999` across `vs HEAD` and `Unstaged` scopes; skips mechanical noise (`Shift+N` / `Shift+P`); unfolds folded context (`Shift+↑`/`↓`); silently refreshes non-active files in the background while prompting only when the open file changes on disk (`l`); and optionally syncs **Done** with `git add` / `git reset`.
 - **GitHub-Style Batch Review Comments & Cross-Chat Guard:** Queue line comments (`c`, `Cmd/Ctrl+Enter`) or send immediately, then submit the grouped batch via `Shift+S`. Automatically detects if the open review belongs to a different conversation or workspace so comments never land in the wrong chat by accident.
 - **One-Handed Mobile Experience:** Dedicated two-row bottom thumb dock on touch devices (both in the file tree and diff view) with left/right hand switching, synced Done/comments across Global and Local views, and live **New review version available · Reload** toasts.
 - **Project-Grouped Launcher & Safe History:** Auto-refreshes saved reviews on open, labels them with **project** and **conversation** names, groups by project, and provides a 6-second **Undo** toast when removing a review.
@@ -89,7 +91,7 @@ Everything runs **100% locally** with zero configuration and no external service
     <td align="center" width="50%">
       <img src="./assets/feature-diff-toolbar.png" alt="Expanded Diff Toolbar and Live Disk Refresh" />
       <br />
-      <sub><b>Diff Scopes &amp; Live Disk Refresh</b> — <code>vs HEAD</code> / <code>Unstaged</code> / <code>Staged</code>, hunk &amp; hint steppers, refresh toast</sub>
+      <sub><b>Diff Scopes &amp; Live Disk Refresh</b> — <code>vs HEAD</code> / <code>Unstaged</code>, hunk &amp; hint steppers, refresh toast</sub>
     </td>
     <td align="center" width="50%">
       <img src="./assets/feature-mobile-comments.png" alt="Mobile Thumb Dock, Batch Comments, and Ask Why" />
