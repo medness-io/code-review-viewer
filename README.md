@@ -1,18 +1,18 @@
 # Code Review Viewer for Antigravity
 
-A structured, keyboard-first, and mobile-ready code review IDE built right into Antigravity — designed for reviewing multi-repo, AI-generated changes without losing architectural context.
+A structured, keyboard-first, and mobile-ready code review IDE built right into Antigravity - designed for reviewing multi-repo, AI-generated changes without losing architectural context.
 
 <table>
   <tr>
     <td align="center" width="75%">
       <img src="./assets/demo-desktop.gif" alt="Code Review Viewer desktop walkthrough" />
       <br />
-      <sub><b>Desktop</b> — slash command, chapters, split diff, inline focus hints, auto-stage</sub>
+      <sub><b>Desktop</b> - slash command, chapters, split diff, inline focus hints, auto-stage</sub>
     </td>
     <td align="center" width="25%">
       <img src="./assets/demo-mobile.gif" alt="Code Review Viewer mobile walkthrough" />
       <br />
-      <sub><b>Mobile</b> — one-handed thumb dock, inline comments, Ask why</sub>
+      <sub><b>Mobile</b> - one-handed thumb dock, inline comments, Ask why</sub>
     </td>
   </tr>
 </table>
@@ -26,14 +26,14 @@ https://github.com/user-attachments/assets/9e38408d-7a99-4890-b9e8-d579b1f639fc
 
 ## Why This Exists
 
-The hype about AI agents shipping production software completely hands-off doesn't hold up in real codebases. Our role is shifting from typing every line to **owning the architecture and taking care of the software** — treating an agent like a junior or mid-level developer whose work you still inspect, understand, and stand behind so you aren't silently accumulating technical debt.
+The hype about AI agents shipping production software completely hands-off doesn't hold up in real codebases. Our role is shifting from typing every line to **owning the architecture and taking care of the software** - treating an agent like a junior or mid-level developer whose work you still inspect, understand, and stand behind so you aren't silently accumulating technical debt.
 
-When Antigravity moved from 1.0 to 2.0, the one thing I kept opening a separate IDE for was simply **seeing the whole change in context** — how the code is structured, whether it's architecturally sound, and why each piece changed. I didn't want a wall-of-text summary; I wanted the agent to break its work into logical pieces, show the actual code, and explain its choices right alongside the diff. Code Review Viewer is my answer to that gap:
+When Antigravity moved from 1.0 to 2.0, the one thing I kept opening a separate IDE for was simply **seeing the whole change in context** - how the code is structured, whether it's architecturally sound, and why each piece changed. I didn't want a wall-of-text summary; I wanted the agent to break its work into logical pieces, show the actual code, and explain its choices right alongside the diff. Code Review Viewer is my answer to that gap:
 
 1. **Multi-workspace blindness:** In multi-repo projects, reviewing changes directly in Antigravity mixes files together or misses uncommitted changes outside the primary workspace. It's hard to see what actually changed and where.
-2. **Structure matters more than filenames:** A class or file name alone rarely tells you if code landed in the right package or architectural layer. Seeing the **full changes tree** — grouped by repository and directory — is the fastest way to verify that the code is properly organized.
-3. **Massive diffs where you know the plan, not every line:** Most of the time you set the direction and align on the plan, and the agent implements the work across dozens of files. To review that confidently, you need the **full narrative flow** (*Goal, Why, How, Before → After, Edge Cases*) and per-file notes right next to the diff — not a flat alphabetical file list.
-4. **Speed and zero friction:** Reviewing shouldn't feel like a chore. Everything — jumping between chapters, skipping mechanical noise, unfolding folded context, leaving batch comments, and marking files done — should flow effortlessly from the keyboard.
+2. **Structure matters more than filenames:** A class or file name alone rarely tells you if code landed in the right package or architectural layer. Seeing the **full changes tree** - grouped by repository and directory - is the fastest way to verify that the code is properly organized.
+3. **Massive diffs where you know the plan, not every line:** Most of the time you set the direction and align on the plan, and the agent implements the work across dozens of files. To review that confidently, you need the **full narrative flow** (*Goal, Why, How, Before → After, Edge Cases*) and per-file notes right next to the diff - not a flat alphabetical file list.
+4. **Speed and zero friction:** Reviewing shouldn't feel like a chore. Everything - jumping between chapters, skipping mechanical noise, unfolding folded context, leaving batch comments, and marking files done - should flow effortlessly from the keyboard.
 5. **Reviewing on the go with Antigravity Remote:** Delegating a task from your phone is easy; reviewing the result on a phone screen is barely possible in a desktop-first UI. Code Review Viewer includes a dedicated **one-handed mobile dock** (switchable between left and right hand) so you can actually review diffs and leave comments from mobile.
 
 Everything runs **100% locally** with zero configuration and no external services. It's an early, open-source effort with plenty of room to grow and integrate even more tightly into Antigravity over time.
@@ -55,48 +55,48 @@ Everything runs **100% locally** with zero configuration and no external service
     <td align="center" width="50%">
       <img src="./assets/feature-tree-intro.png" alt="Multi-Repo Tree and Review Intro" />
       <br />
-      <sub><b>Multi-Repo Tree &amp; Review Intro</b> — chapter roadmap, core vs plumbing filters, live staged count</sub>
+      <sub><b>Multi-Repo Tree &amp; Review Intro</b> - chapter roadmap, core vs plumbing filters, live staged count</sub>
     </td>
     <td align="center" width="50%">
       <img src="./assets/feature-chapters.png" alt="Structured Chapter Overview" />
       <br />
-      <sub><b>Narrative Chapter Overviews</b> — Goal, Why, How, Before → After, and Edge Cases</sub>
+      <sub><b>Narrative Chapter Overviews</b> - Goal, Why, How, Before → After, and Edge Cases</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
       <img src="./assets/feature-file-notes.png" alt="Expandable Per-File Review Notes and Chapter Context" />
       <br />
-      <sub><b>Per-File Review Notes (<code>r</code> / <code>Shift+R</code>)</b> — 2-level summary, rationale, and chapter context right above the diff</sub>
+      <sub><b>Per-File Review Notes (<code>r</code> / <code>Shift+R</code>)</b> - 2-level summary, rationale, and chapter context right above the diff</sub>
     </td>
     <td align="center" width="50%">
       <img src="./assets/feature-split-hints.png" alt="Split Diff with Inline FOCUS Hints" />
       <br />
-      <sub><b>Split Diff &amp; Inline Focus Hints</b> — folded context unfolding and sparse <code>FOCUS</code> callouts</sub>
+      <sub><b>Split Diff &amp; Inline Focus Hints</b> - folded context unfolding and sparse <code>FOCUS</code> callouts</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
       <img src="./assets/feature-qa-flow.gif" alt="Inline Ask Why Q&A Toast and Diff Patch" />
       <br />
-      <sub><b>Inline Q&amp;A (<code>a</code> / <code>q</code> / <code>Shift+Q</code>)</b> — ask the agent on any line, read &amp; follow up in a floating toast, patched inline</sub>
+      <sub><b>Inline Q&amp;A (<code>a</code> / <code>q</code> / <code>Shift+Q</code>)</b> - ask the agent on any line, read &amp; follow up in a floating toast, patched inline</sub>
     </td>
     <td align="center" width="50%">
       <img src="./assets/feature-comments-flow.gif" alt="Inline and Batch Review Comments to Agent Chat" />
       <br />
-      <sub><b>Batch Review Comments → Chat</b> — queue line comments, review grouped modal, submit with <code>Shift+S</code></sub>
+      <sub><b>Batch Review Comments → Chat</b> - queue line comments, review grouped modal, submit with <code>Shift+S</code></sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
       <img src="./assets/feature-diff-toolbar.png" alt="Expanded Diff Toolbar and Live Disk Refresh" />
       <br />
-      <sub><b>Diff Scopes &amp; Live Disk Refresh</b> — <code>vs HEAD</code> / <code>Unstaged</code>, hunk &amp; hint steppers, refresh toast</sub>
+      <sub><b>Diff Scopes &amp; Live Disk Refresh</b> - <code>vs HEAD</code> / <code>Unstaged</code>, hunk &amp; hint steppers, refresh toast</sub>
     </td>
     <td align="center" width="50%">
       <img src="./assets/feature-mobile-comments.png" alt="Mobile Thumb Dock, Batch Comments, and Ask Why" />
       <br />
-      <sub><b>Mobile Dock, Comments &amp; Ask Why</b> — one-handed thumb controls, pending comments, inline Q&amp;A</sub>
+      <sub><b>Mobile Dock, Comments &amp; Ask Why</b> - one-handed thumb controls, pending comments, inline Q&amp;A</sub>
     </td>
   </tr>
 </table>
@@ -108,7 +108,7 @@ Everything runs **100% locally** with zero configuration and no external service
 - [`git`](https://git-scm.com/)
 - [`uv`](https://docs.astral.sh/uv/) (Python script runner; manages `fastmcp` automatically on first run)
 
-> Node.js is **not** required to install or use the plugin — the single-file UI bundle (`server/index.html`) is prebuilt and committed.
+> Node.js is **not** required to install or use the plugin - the single-file UI bundle (`server/index.html`) is prebuilt and committed.
 
 ---
 

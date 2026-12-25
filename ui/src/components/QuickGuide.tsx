@@ -7,6 +7,7 @@ import {
   IconChevronRight,
   IconComment,
   IconHint,
+  IconKeyboard,
   IconSettings,
   IconSidebarLeft,
   IconSwitch,
@@ -234,6 +235,8 @@ function renderTipIcon(name: OnboardingIconName) {
       return <IconAsk size={13} />;
     case "check":
       return <IconCheck size={13} />;
+    case "keyboard":
+      return <IconKeyboard size={13} />;
   }
 }
 

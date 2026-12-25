@@ -1,12 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
-  <rect x="14" y="14" width="100" height="100" rx="22" fill="#1E293B"/>
-  <rect x="24" y="28" width="36" height="72" rx="8" fill="#0F172A" stroke="#38BDF8" stroke-width="3"/>
-  <rect x="68" y="28" width="36" height="72" rx="8" fill="#0F172A" stroke="#34D399" stroke-width="3"/>
-  <line x1="32" y1="44" x2="52" y2="44" stroke="#94A3B8" stroke-width="4" stroke-linecap="round"/>
-  <line x1="32" y1="58" x2="50" y2="58" stroke="#F87171" stroke-width="4" stroke-linecap="round"/>
-  <line x1="32" y1="72" x2="46" y2="72" stroke="#94A3B8" stroke-width="4" stroke-linecap="round"/>
-  <line x1="76" y1="44" x2="96" y2="44" stroke="#94A3B8" stroke-width="4" stroke-linecap="round"/>
-  <line x1="76" y1="58" x2="96" y2="58" stroke="#34D399" stroke-width="4" stroke-linecap="round"/>
-  <line x1="76" y1="72" x2="92" y2="72" stroke="#34D399" stroke-width="4" stroke-linecap="round"/>
-  <line x1="76" y1="86" x2="88" y2="86" stroke="#94A3B8" stroke-width="4" stroke-linecap="round"/>
+  <defs>
+    <clipPath id="cardClip">
+      <rect x="6" y="6" width="116" height="116" rx="18"/>
+    </clipPath>
+  </defs>
+
+  <!-- Crisp light card with slight breathing room so host mask never clips the border -->
+  <g clip-path="url(#cardClip)">
+    <rect x="6" y="6" width="116" height="116" rx="18" fill="#F8FAFC"/>
+
+    <!-- Tinted diff row bands (1 red, 1 green) -->
+    <rect x="6" y="44" width="116" height="20" fill="#FEE2E2" fill-opacity="0.88"/>
+    <rect x="6" y="64" width="116" height="20" fill="#DCFCE7" fill-opacity="0.92"/>
+
+    <!-- Left gutter divider -->
+    <line x1="36" y1="6" x2="36" y2="122" stroke="#E2E8F0" stroke-width="2.5"/>
+
+    <!-- Diff signs in gutter (- and +) -->
+    <line x1="18" y1="54" x2="27" y2="54" stroke="#E11D48" stroke-width="3.5" stroke-linecap="round"/>
+    <path d="M18 74h9M22.5 69.5v9" stroke="#16A34A" stroke-width="3.5" stroke-linecap="round"/>
+
+    <!-- Single-column code lines: normal, red, green, normal -->
+    <rect x="47" y="26" width="52" height="7.5" rx="3.75" fill="#94A3B8"/>
+    <rect x="47" y="50.25" width="58" height="7.5" rx="3.75" fill="#E11D48"/>
+    <rect x="47" y="70.25" width="62" height="7.5" rx="3.75" fill="#16A34A"/>
+    <rect x="47" y="94" width="44" height="7.5" rx="3.75" fill="#94A3B8"/>
+  </g>
+
+  <!-- Crisp outer border on top -->
+  <rect x="6" y="6" width="116" height="116" rx="18" stroke="#3B82F6" stroke-width="3.5"/>
 </svg>

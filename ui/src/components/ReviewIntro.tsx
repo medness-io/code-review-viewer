@@ -11,6 +11,7 @@ interface ReviewIntroProps {
   files: ReviewFileItem[];
   reviewedKeys: ReadonlySet<string>;
   totals: { files: number; added: number; deleted: number };
+  excludedDirtyCount?: number;
   onOpenChapter: (chapterId: string) => void;
   onStartReview: () => void;
   footer?: React.ReactNode;
@@ -29,6 +30,7 @@ export function ReviewIntro({
   files,
   reviewedKeys,
   totals,
+  excludedDirtyCount = 0,
   onOpenChapter,
   onStartReview,
   footer,
@@ -52,6 +54,15 @@ export function ReviewIntro({
                   {doneCount} / {totalFiles} reviewed
                 </span>
                 {coreCount > 0 && <span className="badge">{coreCount} core</span>}
+                {excludedDirtyCount > 0 && (
+                  <span
+                    className="badge"
+                    title="This review is scoped to specific files; other dirty files in the repository were excluded."
+                  >
+                    Scoped · {excludedDirtyCount} other dirty file
+                    {excludedDirtyCount === 1 ? "" : "s"} excluded
+                  </span>
+                )}
                 <span style={{ fontSize: 12 }}>
                   <span className="stat-add">+{totals.added}</span>{" "}
                   <span className="stat-del">-{totals.deleted}</span>

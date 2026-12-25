@@ -144,6 +144,7 @@ export interface ReviewPayload {
   updatedAt?: string;
   treeFingerprint?: string;
   fileFingerprints?: Record<string, string>;
+  excludedDirtyCount?: number;
   repos?: RepoSummary[];
   totals?: {
     files: number;

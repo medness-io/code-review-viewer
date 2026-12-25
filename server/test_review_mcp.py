@@ -609,6 +609,38 @@ def test_security_and_git_edge_cases() -> None:
         finally:
             mod.DATA_DIR = prev_data_dir
 
+        # Per-file fingerprints detect same-length content edits without false positives on staging or unrelated commits
+        fp_repo = tmp_path / "fp_repo"
+        fp_repo.mkdir()
+        _git(fp_repo, "init")
+        _git(fp_repo, "config", "user.email", "test@example.com")
+        _git(fp_repo, "config", "user.name", "Test")
+        (fp_repo / "a.txt").write_text("alpha\n", encoding="utf-8")
+        (fp_repo / "b.txt").write_text("bravo\n", encoding="utf-8")
+        _git(fp_repo, "add", ".")
+        _git(fp_repo, "commit", "-m", "init")
+        (fp_repo / "a.txt").write_text("alpxa\n", encoding="utf-8")
+        (fp_repo / "b.txt").write_text("brxvo\n", encoding="utf-8")
+        repo_spec = [{"id": "r", "path": str(fp_repo), "baseRef": "HEAD"}]
+        _, _, fps1 = mod._compute_repos_fingerprint(repo_spec)
+
+        # Staging a.txt must NOT change its fingerprint
+        _git(fp_repo, "add", "a.txt")
+        _, _, fps_staged = mod._compute_repos_fingerprint(repo_spec)
+        assert fps_staged["r::a.txt"] == fps1["r::a.txt"]
+
+        # Committing b.txt (changes HEAD) must NOT change a.txt's fingerprint
+        _git(fp_repo, "reset", "-q", "HEAD", "--", "a.txt")
+        _git(fp_repo, "add", "b.txt")
+        _git(fp_repo, "commit", "-m", "commit b only")
+        _, _, fps_after_commit = mod._compute_repos_fingerprint(repo_spec)
+        assert fps_after_commit["r::a.txt"] == fps1["r::a.txt"]
+
+        # Same-length 1-char edit to a.txt MUST change a.txt's fingerprint
+        (fp_repo / "a.txt").write_text("alpza\n", encoding="utf-8")
+        _, _, fps_edited = mod._compute_repos_fingerprint(repo_spec)
+        assert fps_edited["r::a.txt"] != fps1["r::a.txt"]
+
 
 if __name__ == "__main__":
     test_parse_unified_diff()

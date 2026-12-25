@@ -1,6 +1,7 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { IconChevronDown, IconChevronUp, IconClose, IconExternal } from "./Icons";
 import {
+  IS_MAC,
   MOD_ADD_LABEL,
   type AgentStatusBanner,
   type QaNotification,
@@ -44,6 +45,29 @@ export function ToastStack({
   onAddCommentFromQa,
 }: ToastStackProps) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!onFollowUpQa) return;
+    const expandedWithActions = qaNotifications.find(
+      (q) => q.expanded && !q.sending && q.actions && q.actions.length > 0
+    );
+    if (!expandedWithActions) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+        if (e.key === "1" || e.key === "2") {
+          const idx = e.key === "1" ? 0 : 1;
+          const act = expandedWithActions.actions?.[idx];
+          if (act) {
+            e.preventDefault();
+            e.stopPropagation();
+            onFollowUpQa(expandedWithActions, act.prompt);
+          }
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [onFollowUpQa, qaNotifications]);
 
   const hasAnything =
     Boolean(toast) ||
@@ -123,7 +147,7 @@ export function ToastStack({
             </div>
             {qa.expanded ? (
               <>
-                <div className="qa-toast-body">
+                <div className="qa-toast-body" data-qa-body={qa.id}>
                   {thread.map((entry, idx) => (
                     <div key={idx} className="qa-thread-turn">
                       {entry.question && (
@@ -145,11 +169,15 @@ export function ToastStack({
                         onClick={() => onFollowUpQa(qa, act.prompt)}
                         title={
                           canMessage
-                            ? `Reply: ${act.prompt}`
-                            : `Copy reply: ${act.prompt}`
+                            ? `Reply (${IS_MAC ? "⌘" : "Ctrl+"}${idx + 1}): ${act.prompt}`
+                            : `Copy reply (${IS_MAC ? "⌘" : "Ctrl+"}${idx + 1}): ${act.prompt}`
                         }
                       >
                         {act.label}
+                        <kbd className="btn-kbd">
+                          {IS_MAC ? "⌘" : "Ctrl+"}
+                          {idx + 1}
+                        </kbd>
                       </button>
                     ))}
                   </div>
@@ -169,6 +197,27 @@ export function ToastStack({
                         if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                           e.preventDefault();
                           submitFollowUp(qa);
+                        } else if (
+                          e.key === "ArrowUp" ||
+                          e.key === "ArrowDown" ||
+                          e.key === "PageUp" ||
+                          e.key === "PageDown"
+                        ) {
+                          const bodyEl = document.querySelector<HTMLElement>(
+                            `[data-qa-body="${CSS.escape(qa.id)}"]`
+                          );
+                          if (bodyEl && bodyEl.scrollHeight > bodyEl.clientHeight) {
+                            e.preventDefault();
+                            const delta =
+                              e.key === "ArrowUp"
+                                ? -48
+                                : e.key === "ArrowDown"
+                                  ? 48
+                                  : e.key === "PageUp"
+                                    ? -160
+                                    : 160;
+                            bodyEl.scrollBy({ top: delta, behavior: "auto" });
+                          }
                         } else if (e.key === "Escape") {
                           e.preventDefault();
                           e.stopPropagation();
@@ -239,10 +288,12 @@ export function ToastStack({
             <button
               type="button"
               className="toast-dismiss-btn"
+              style={{ width: "auto", padding: "0 5px", gap: 4 }}
               onClick={onDismissAgentStatus}
-              title="Dismiss status"
+              title="Dismiss status (Esc)"
               aria-label="Dismiss agent status"
             >
+              <kbd className="btn-kbd desktop-kbd">Esc</kbd>
               <IconClose size={11} />
             </button>
           )}

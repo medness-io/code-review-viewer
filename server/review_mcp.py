@@ -693,21 +693,26 @@ def _compute_repos_fingerprint(
             hasher.update(f"repo:{rid}:{head}:{base_ref}\n".encode("utf-8"))
             if rc_ns == 0 and out_ns:
                 hasher.update(out_ns.encode("utf-8", errors="replace"))
-            # Include sorted dirty file paths & byte sizes (ignores git staging state and mtime touches)
+            # Include sorted dirty file paths, byte sizes, and bounded content hashes
+            # (staging- and mtime-independent; per-file fingerprints exclude HEAD so committing
+            # another file never falsely marks untouched files as changed)
             all_rels = sorted(set(porcelain.keys()) | set(numstat_by_rel.keys()))
             for rel in all_rels:
                 size = -1
+                content_hash = ""
                 try:
                     raw_target = root / rel
                     if not raw_target.is_symlink():
                         _, safe_target = _safe_file_path(root, rel)
                         if safe_target.is_file():
                             size = safe_target.stat().st_size
+                            raw_bytes, _ = _read_bounded_bytes(safe_target, MAX_FILE_BYTES)
+                            content_hash = hashlib.sha256(raw_bytes).hexdigest()[:16]
                 except (OSError, ValueError):
                     pass
                 ns = numstat_by_rel.get(rel, "")
-                file_fps[f"{rid}::{rel}"] = f"{head}:{size}:{ns}"
-                hasher.update(f"f:{rel}:{size}\n".encode("utf-8"))
+                file_fps[f"{rid}::{rel}"] = f"{size}:{content_hash}:{ns}"
+                hasher.update(f"f:{rel}:{size}:{content_hash}\n".encode("utf-8"))
         except Exception:
             continue
     return hasher.hexdigest()[:16], stage_by_repo, file_fps
@@ -1327,6 +1332,7 @@ def _build_review_payload(
         )
 
     # Auto-append any uncommitted files not explicitly placed in a chapter so nothing is silently omitted.
+    excluded_dirty_count = 0
     if include_unlisted:
         unlisted_indices: list[int] = []
         ch_id = "ch_unlisted"
@@ -1364,6 +1370,11 @@ def _build_review_payload(
                     "fileIndices": unlisted_indices,
                 }
             )
+    else:
+        for repo_entry in resolved_repos:
+            for rel_path in status_by_repo.get(repo_entry["id"], {}).keys():
+                if f"{repo_entry['id']}::{rel_path}" not in file_index_by_key:
+                    excluded_dirty_count += 1
 
     clean_title = (title or "").strip() or (
         f"Code Review — {', '.join(r['name'] for r in resolved_repos)}"
@@ -1388,6 +1399,7 @@ def _build_review_payload(
         "summary": (summary or "").strip(),
         "updatedAt": _now_iso(),
         "treeFingerprint": tree_fp,
+        **({"excludedDirtyCount": excluded_dirty_count} if excluded_dirty_count > 0 else {}),
         "fileFingerprints": file_fps,
         "repos": resolved_repos,
         "totals": {
@@ -2021,6 +2033,7 @@ def get_review_state(
             "reviewKey": key,
             "reviewedKeys": reviewed_list,
             "pendingComments": pending_comments,
+            "settings": _load_settings(state),
             "stageByRepo": stage_by_repo,
             "treeFingerprint": tree_fp,
             "fileFingerprints": file_fps,

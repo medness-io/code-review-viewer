@@ -1,5 +1,5 @@
 import React from "react";
-import { IconClose, IconHint } from "./Icons";
+import { IconAsk, IconClose, IconComment, IconHint } from "./Icons";
 import {
   buildSplitPairs,
   GAP_UNFOLD_STEP,
@@ -44,6 +44,7 @@ export interface DiffTableProps {
   onJumpHint: (delta: 1 | -1) => void;
   onDismissHints: () => void;
   onClearActiveHint: () => void;
+  onReopenQaHint?: (qaHints: readonly ResolvedHint[]) => void;
   onSelectRow: (rowIdx: number, hunkIdx?: number) => void;
   onOpenCommentOnLine: (
     file: ReviewFileItem,
@@ -101,6 +102,7 @@ export function DiffTable({
   onJumpHint,
   onDismissHints,
   onClearActiveHint,
+  onReopenQaHint,
   onSelectRow,
   onOpenCommentOnLine,
   onEditPendingComment,
@@ -250,6 +252,17 @@ export function DiffTable({
                   </div>
                 </div>
                 <div className="row-nowrap" style={{ flexShrink: 0, gap: 2 }}>
+                  {onReopenQaHint && (
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ height: 22, padding: "0 7px", fontSize: 11 }}
+                      onClick={() => onReopenQaHint(qaAll)}
+                      title="Open Q&A toast to follow up (q)"
+                    >
+                      Follow up <kbd className="btn-kbd desktop-kbd">q</kbd>
+                    </button>
+                  )}
                   {resolvedHintsCount > 1 && (
                     <button
                       type="button"
@@ -362,10 +375,10 @@ export function DiffTable({
                     aria-selected={!isAskMode}
                     className={`segmented-btn ${!isAskMode ? "segmented-btn-active" : ""}`}
                     onClick={() => onSwitchComposerMode("comment")}
-                    title="Comment mode (c)"
+                    title={`Comment mode (${IS_MAC ? "⌥C" : "Alt+C"})`}
                   >
                     Comment
-                    <kbd className="btn-kbd desktop-kbd">c</kbd>
+                    <kbd className="btn-kbd desktop-kbd">{IS_MAC ? "⌥C" : "Alt+C"}</kbd>
                   </button>
                   <button
                     type="button"
@@ -373,10 +386,10 @@ export function DiffTable({
                     aria-selected={isAskMode}
                     className={`segmented-btn ${isAskMode ? "segmented-btn-active" : ""}`}
                     onClick={() => onSwitchComposerMode("ask")}
-                    title="Ask why mode (a)"
+                    title={`Ask why mode (${IS_MAC ? "⌥A" : "Alt+A"})`}
                   >
                     Ask why
-                    <kbd className="btn-kbd desktop-kbd">a</kbd>
+                    <kbd className="btn-kbd desktop-kbd">{IS_MAC ? "⌥A" : "Alt+A"}</kbd>
                   </button>
                 </div>
               )}
@@ -386,6 +399,18 @@ export function DiffTable({
               value={commentDraft}
               onChange={(e) => onCommentDraftChange(e.target.value)}
               onKeyDown={(e) => {
+                if (e.altKey && !e.metaKey && !e.ctrlKey && !editingCommentId) {
+                  if (e.code === "KeyC") {
+                    e.preventDefault();
+                    onSwitchComposerMode("comment");
+                    return;
+                  }
+                  if (e.code === "KeyA") {
+                    e.preventDefault();
+                    onSwitchComposerMode("ask");
+                    return;
+                  }
+                }
                 if (isAskMode && (e.metaKey || e.ctrlKey) && e.key === "Enter") {
                   e.preventDefault();
                   onAskWhy();
@@ -488,6 +513,53 @@ export function DiffTable({
   };
 
   const wrapCls = wrapLines ? "code-wrap" : "code-nowrap";
+  const unifiedColSpan = 2;
+
+  const renderGutterContent = (opts: {
+    lineNum: number | null;
+    primaryHint?: ResolvedHint;
+    rowHints?: readonly ResolvedHint[];
+    hasCommentMarker?: boolean;
+    isAskComposer?: boolean;
+  }) => {
+    const { lineNum, primaryHint, rowHints = [], hasCommentMarker = false, isAskComposer = false } = opts;
+    if (primaryHint) {
+      return (
+        <button
+          type="button"
+          className={`hint-gutter-btn ${
+            primaryHint.kind === "skip"
+              ? "hint-gutter-skip"
+              : primaryHint.kind === "qa"
+                ? "hint-gutter-qa"
+                : ""
+          }`}
+          onClick={(e) => {
+            e.stopPropagation();
+            const isRowOpen =
+              !hintsExpanded && rowHints.some((rh) => rh.hintIdx === activeHintIdx);
+            if (isRowOpen) {
+              onClearActiveHint();
+            } else {
+              onFocusHint(primaryHint.hintIdx);
+            }
+          }}
+          title={`${primaryHint.kind === "skip" ? "Skip" : primaryHint.kind === "qa" ? "Q&A" : "Focus"} hint (i / h): ${primaryHint.text}`}
+          aria-label="Toggle inline hint"
+        >
+          {primaryHint.kind === "qa" ? <IconAsk size={12} /> : <IconHint size={12} />}
+        </button>
+      );
+    }
+    if (hasCommentMarker) {
+      return (
+        <span className="comment-gutter-marker" aria-hidden="true">
+          {isAskComposer ? <IconAsk size={11} /> : <IconComment size={11} />}
+        </span>
+      );
+    }
+    return <span className="diff-num-val">{lineNum ?? ""}</span>;
+  };
 
   return (
     <div ref={tableWrapRef} className="diff-table-wrap">
@@ -498,13 +570,15 @@ export function DiffTable({
       )}
 
       {effectiveLayout === "split" && activeDiff.gitKind === "MOD" ? (
-        <table className="diff-table diff-table-split">
-          <colgroup>
-            <col style={{ width: 42 }} />
-            <col style={{ width: "calc(50% - 42px)" }} />
-            <col style={{ width: 42 }} />
-            <col style={{ width: "calc(50% - 42px)" }} />
-          </colgroup>
+        <table className={`diff-table diff-table-split${wrapLines ? "" : " diff-table-nowrap"}`}>
+          {wrapLines && (
+            <colgroup>
+              <col style={{ width: 36 }} />
+              <col style={{ width: "calc(50% - 36px)" }} />
+              <col style={{ width: 36 }} />
+              <col style={{ width: "calc(50% - 36px)" }} />
+            </colgroup>
+          )}
           <tbody>
             {activeSegments.map((seg, sIdx) => {
               if (seg.kind === "gap") {
@@ -602,7 +676,12 @@ export function DiffTable({
                       <td
                         className={`diff-num ${
                           l ? (l[0] === "d" ? "num-del" : "") : "cell-empty"
-                        } ${l?.[1] ? "diff-num-clickable" : ""}`}
+                        } ${l?.[1] ? "diff-num-clickable" : ""} ${
+                          (commentTarget?.side === "old" && l && l[1] === commentTarget.line) ||
+                          rowPending.some((c) => c.side === "old")
+                            ? "diff-num-has-marker"
+                            : ""
+                        }`}
                         title={l?.[1] ? "Click to comment on old line" : undefined}
                         onClick={() => {
                           if (l?.[1]) {
@@ -610,7 +689,21 @@ export function DiffTable({
                           }
                         }}
                       >
-                        {l?.[1] ?? ""}
+                        {renderGutterContent({
+                          lineNum: l?.[1] ?? null,
+                          hasCommentMarker: Boolean(
+                            (commentTarget?.side === "old" &&
+                              commentTarget.fileKey === selectedFile.fileKey &&
+                              l &&
+                              l[1] === commentTarget.line) ||
+                              rowPending.some((c) => c.side === "old")
+                          ),
+                          isAskComposer: Boolean(
+                            commentTarget?.side === "old" &&
+                              commentTarget.mode === "ask" &&
+                              !editingCommentId
+                          ),
+                        })}
                       </td>
                       <td
                         className={`diff-code diff-split-divider ${wrapCls} ${
@@ -621,7 +714,16 @@ export function DiffTable({
                       <td
                         className={`diff-num ${
                           r ? (r[0] === "a" ? "num-add" : "") : "cell-empty"
-                        } ${r?.[2] ? "diff-num-clickable" : ""}`}
+                        } ${r?.[2] ? "diff-num-clickable" : ""} ${
+                          primaryHint ||
+                          (commentTarget?.side === "new" &&
+                            commentTarget.fileKey === selectedFile.fileKey &&
+                            r &&
+                            r[2] === commentTarget.line) ||
+                          rowPending.some((c) => c.side === "new")
+                            ? "diff-num-has-marker"
+                            : ""
+                        }`}
                         title={r?.[2] ? "Click to comment on new line" : undefined}
                         onClick={() => {
                           if (r?.[2]) {
@@ -629,34 +731,23 @@ export function DiffTable({
                           }
                         }}
                       >
-                        {primaryHint && (
-                          <button
-                            type="button"
-                            className={`hint-gutter-btn ${
-                              primaryHint.kind === "skip"
-                                ? "hint-gutter-skip"
-                                : primaryHint.kind === "qa"
-                                  ? "hint-gutter-qa"
-                                  : ""
-                            }`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const isRowOpen =
-                                !hintsExpanded &&
-                                rowHints.some((rh) => rh.hintIdx === activeHintIdx);
-                              if (isRowOpen) {
-                                onClearActiveHint();
-                              } else {
-                                onFocusHint(primaryHint.hintIdx);
-                              }
-                            }}
-                            title={`${primaryHint.kind === "skip" ? "Skip" : primaryHint.kind === "qa" ? "Q&A" : "Focus"} hint (i / h): ${primaryHint.text}`}
-                            aria-label="Toggle inline hint"
-                          >
-                            <IconHint size={11} />
-                          </button>
-                        )}
-                        {r?.[2] ?? ""}
+                        {renderGutterContent({
+                          lineNum: r?.[2] ?? null,
+                          primaryHint,
+                          rowHints,
+                          hasCommentMarker: Boolean(
+                            (commentTarget?.side === "new" &&
+                              commentTarget.fileKey === selectedFile.fileKey &&
+                              r &&
+                              r[2] === commentTarget.line) ||
+                              rowPending.some((c) => c.side === "new")
+                          ),
+                          isAskComposer: Boolean(
+                            commentTarget?.side === "new" &&
+                              commentTarget.mode === "ask" &&
+                              !editingCommentId
+                          ),
+                        })}
                       </td>
                       <td
                         className={`diff-code ${wrapCls} ${
@@ -720,7 +811,7 @@ export function DiffTable({
           <tbody>
             {activeSegments.map((seg, sIdx) => {
               if (seg.kind === "gap") {
-                return renderGapRow(seg, 3);
+                return renderGapRow(seg, unifiedColSpan);
               }
 
               return activeDiff.rows.slice(seg.start, seg.end).map((row, rIdx) => {
@@ -785,55 +876,41 @@ export function DiffTable({
                       data-find-rows={String(absIdx)}
                       onClick={() => onSelectRow(absIdx, rowHunk?.idx)}
                     >
-                      <td
-                        className={`diff-num ${numCls} ${oldN ? "diff-num-clickable" : ""}`}
-                        title={oldN ? "Click to comment on old line" : undefined}
-                        onClick={() => {
-                          if (oldN) {
-                            onOpenCommentOnLine(selectedFile, oldN, "old", text);
-                          }
-                        }}
-                      >
-                        {primaryHint && (
-                          <button
-                            type="button"
-                            className={`hint-gutter-btn ${
-                              primaryHint.kind === "skip"
-                                ? "hint-gutter-skip"
-                                : primaryHint.kind === "qa"
-                                  ? "hint-gutter-qa"
-                                  : ""
+                      {(() => {
+                        const isDelRow = t === "d";
+                        const gNum = isDelRow ? oldN : (newN ?? oldN);
+                        const gSide: "old" | "new" = isDelRow ? "old" : "new";
+                        const hasMarker = Boolean(
+                          primaryHint || isCommentOpen || rowPending.length > 0
+                        );
+                        return (
+                          <td
+                            className={`diff-num ${numCls} ${gNum ? "diff-num-clickable" : ""} ${
+                              hasMarker ? "diff-num-has-marker" : ""
                             }`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const isRowOpen =
-                                !hintsExpanded &&
-                                rowHints.some((rh) => rh.hintIdx === activeHintIdx);
-                              if (isRowOpen) {
-                                onClearActiveHint();
-                              } else {
-                                onFocusHint(primaryHint.hintIdx);
+                            title={
+                              gNum
+                                ? `Click to comment on ${isDelRow ? "old " : ""}line ${gNum}`
+                                : undefined
+                            }
+                            onClick={() => {
+                              if (gNum) {
+                                onOpenCommentOnLine(selectedFile, gNum, gSide, text);
                               }
                             }}
-                            title={`${primaryHint.kind === "skip" ? "Skip" : primaryHint.kind === "qa" ? "Q&A" : "Focus"} hint (i / h): ${primaryHint.text}`}
-                            aria-label="Toggle inline hint"
                           >
-                            <IconHint size={11} />
-                          </button>
-                        )}
-                        {oldN ?? ""}
-                      </td>
-                      <td
-                        className={`diff-num ${numCls} ${newN ? "diff-num-clickable" : ""}`}
-                        title={newN ? "Click to comment on new line" : undefined}
-                        onClick={() => {
-                          if (newN) {
-                            onOpenCommentOnLine(selectedFile, newN, "new", text);
-                          }
-                        }}
-                      >
-                        {newN ?? ""}
-                      </td>
+                            {renderGutterContent({
+                              lineNum: gNum,
+                              primaryHint,
+                              rowHints,
+                              hasCommentMarker: Boolean(isCommentOpen || rowPending.length > 0),
+                              isAskComposer: Boolean(
+                                isCommentOpen && commentTarget?.mode === "ask" && !editingCommentId
+                              ),
+                            })}
+                          </td>
+                        );
+                      })()}
                       <td className={`diff-code ${wrapCls}`}>
                         <span className={`diff-sign ${signCls}`}>{sign}</span>
                         <span dangerouslySetInnerHTML={{ __html: rowHtml }} />
@@ -879,9 +956,9 @@ export function DiffTable({
                         )}
                       </td>
                     </tr>
-                    {rowHints.length > 0 && renderInlineHintRows(rowHints, 3)}
-                    {rowPending.length > 0 && renderInlinePendingComments(rowPending, 3)}
-                    {isCommentOpen && renderCommentComposerRow(3)}
+                    {rowHints.length > 0 && renderInlineHintRows(rowHints, unifiedColSpan)}
+                    {rowPending.length > 0 && renderInlinePendingComments(rowPending, unifiedColSpan)}
+                    {isCommentOpen && renderCommentComposerRow(unifiedColSpan)}
                   </React.Fragment>
                 );
               });

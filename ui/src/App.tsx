@@ -661,6 +661,10 @@ export function App() {
 
   const filesRef = useRef<ReviewFileItem[]>([]);
   filesRef.current = files;
+  const reviewedKeysRef = useRef<Set<string>>(reviewedKeys);
+  reviewedKeysRef.current = reviewedKeys;
+  const syncDoneWithStageRef = useRef<boolean>(syncDoneWithStage);
+  syncDoneWithStageRef.current = syncDoneWithStage;
   const staleUpdateReasonRef = useRef<StaleUpdateInfo["reason"] | undefined>(staleUpdate?.reason);
   staleUpdateReasonRef.current = staleUpdate?.reason;
   const changedDiskKeysRef = useRef<Set<string>>(new Set());
@@ -699,6 +703,7 @@ export function App() {
           | {
               reviewedKeys?: string[];
               pendingComments?: PendingComment[];
+              settings?: ViewerSettings;
               stageByRepo?: Record<string, Record<string, StageState>>;
               treeFingerprint?: string;
               fileFingerprints?: Record<string, string>;
@@ -724,6 +729,24 @@ export function App() {
                   }
             );
           }
+        }
+        if (sc?.settings) {
+          if (typeof sc.settings.syncDoneWithStage === "boolean") {
+            setSyncDoneWithStage(sc.settings.syncDoneWithStage);
+          }
+          if (typeof sc.settings.autoAdvanceOnDone === "boolean") {
+            setAutoAdvanceOnDone(sc.settings.autoAdvanceOnDone);
+          }
+          if (sc.settings.mobileHand === "left" || sc.settings.mobileHand === "right") {
+            setMobileHand(sc.settings.mobileHand);
+          }
+          if (typeof sc.settings.groupReviewsByProject === "boolean") {
+            setGroupReviewsByProject(sc.settings.groupReviewsByProject);
+          }
+          if (typeof sc.settings.showShortcutBadges === "boolean") {
+            setShowShortcutBadges(sc.settings.showShortcutBadges);
+          }
+          quickGuideHydrateRef.current(sc.settings);
         }
         if (sc?.reviewedKeys) {
           setReviewedKeys((prev) => {
@@ -773,13 +796,15 @@ export function App() {
         );
         if (diskChangedSinceLastCheck) {
           const prevFps = lastSeenFileFpsRef.current;
-          const allKeys = new Set([
-            ...Object.keys(prevFps),
-            ...Object.keys(incomingFileFps),
-          ]);
-          for (const fk of allKeys) {
-            if (prevFps[fk] !== incomingFileFps[fk]) {
-              changedDiskKeysRef.current.add(fk);
+          if (Object.keys(prevFps).length > 0) {
+            const allKeys = new Set([
+              ...Object.keys(prevFps),
+              ...Object.keys(incomingFileFps),
+            ]);
+            for (const fk of allKeys) {
+              if (prevFps[fk] !== incomingFileFps[fk]) {
+                changedDiskKeysRef.current.add(fk);
+              }
             }
           }
           lastSeenDiskFpRef.current = diskFp;
@@ -800,6 +825,29 @@ export function App() {
             const otherChanged = [...changedSet].some((fk) => fk !== openKey);
             const curScope = diffScopeRef.current;
             const openCacheKey = curOpen ? `${curOpen.fileKey}::${curScope}` : "";
+
+            // When manual Done tracking is used (Git Stage sync OFF), auto-unmark ONLY
+            // the specific Done files whose content actually changed on disk.
+            if (!syncDoneWithStageRef.current && changedSet.size > 0) {
+              const toUnmark = [...changedSet].filter((fk) => reviewedKeysRef.current.has(fk));
+              if (toUnmark.length > 0) {
+                setReviewedKeys((prev) => {
+                  const next = new Set(prev);
+                  for (const fk of toUnmark) next.delete(fk);
+                  return next;
+                });
+                for (const fk of toUnmark) {
+                  try {
+                    await app.callServerTool({
+                      name: "set_file_reviewed",
+                      arguments: { review_key: reviewKey, file_key: fk, reviewed: false },
+                    });
+                  } catch {
+                    // Best-effort persistence.
+                  }
+                }
+              }
+            }
             // Evict cached diffs for all OTHER files while preserving the currently open file untouched
             setDiffCache((cur) => {
               if (!openCacheKey || !cur[openCacheKey]) return {};
@@ -902,6 +950,9 @@ export function App() {
     const onFocus = () => void syncState();
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibility);
+    if (!showLauncher) {
+      void syncState();
+    }
     const pollMs = isAgentPollingFast ? 3000 : 15000;
     const pollId = window.setInterval(() => {
       if (document.visibilityState === "visible" && !showLauncher) {
@@ -2230,11 +2281,45 @@ export function App() {
     return out;
   }, [activeDiff, activeSegments, effectiveLayout]);
 
+  const getVisibleViewportRowIdx = useCallback(
+    (preferredRowIdx: number | null): number | null => {
+      const scroller = diffScrollRef.current;
+      if (!scroller) return preferredRowIdx;
+      const scRect = scroller.getBoundingClientRect();
+      if (scRect.height <= 0) return preferredRowIdx;
+      if (preferredRowIdx !== null) {
+        const curEl = scroller.querySelector<HTMLElement>(
+          `tr[data-find-rows~="${preferredRowIdx}"]`
+        );
+        if (curEl) {
+          const r = curEl.getBoundingClientRect();
+          if (r.bottom > scRect.top + 8 && r.top < scRect.bottom - 8) {
+            return preferredRowIdx;
+          }
+        }
+      }
+      const targetY = scRect.top + Math.min(120, scRect.height * 0.28);
+      const rows = scroller.querySelectorAll<HTMLElement>("tr[data-find-rows]");
+      for (const el of rows) {
+        const r = el.getBoundingClientRect();
+        if (r.bottom >= targetY) {
+          const attr = el.getAttribute("data-find-rows") || "";
+          const first = Number(attr.trim().split(/\s+/)[0]);
+          if (Number.isFinite(first)) return first;
+        }
+      }
+      return preferredRowIdx;
+    },
+    []
+  );
+
   const moveLineCursor = useCallback(
     (delta: number) => {
       if (visibleVisualRows.length === 0) return;
+      const snappedCursor = getVisibleViewportRowIdx(cursorRowIdx);
+      const wasOffscreen = snappedCursor !== cursorRowIdx && snappedCursor !== null;
       let nextPos: number;
-      if (cursorRowIdx === null) {
+      if (snappedCursor === null) {
         const anchor =
           activeHunkIdx >= 0 && activeHunkIdx < hunkStartRowIndices.length
             ? hunkStartRowIndices[activeHunkIdx]
@@ -2259,16 +2344,17 @@ export function App() {
         }
       } else {
         const curPos = visibleVisualRows.findIndex((vr) =>
-          vr.rowIndices.includes(cursorRowIdx)
+          vr.rowIndices.includes(snappedCursor)
         );
+        const step = wasOffscreen && Math.abs(delta) === 1 ? 0 : delta;
         if (curPos === -1) {
           const fallbackPos = visibleVisualRows.findIndex(
-            (vr) => vr.primaryRowIdx >= cursorRowIdx
+            (vr) => vr.primaryRowIdx >= snappedCursor
           );
           const basePos = fallbackPos === -1 ? visibleVisualRows.length - 1 : fallbackPos;
-          nextPos = Math.max(0, Math.min(visibleVisualRows.length - 1, basePos + delta));
+          nextPos = Math.max(0, Math.min(visibleVisualRows.length - 1, basePos + step));
         } else {
-          nextPos = Math.max(0, Math.min(visibleVisualRows.length - 1, curPos + delta));
+          nextPos = Math.max(0, Math.min(visibleVisualRows.length - 1, curPos + step));
         }
       }
       const nextVisual = visibleVisualRows[nextPos];
@@ -2600,9 +2686,10 @@ export function App() {
   const openCommentOnFocusedHunk = useCallback(
     (mode: "comment" | "ask" = "comment") => {
       if (!selectedFile || !activeDiff || activeDiff.rows.length === 0) return;
+      const snappedRow = getVisibleViewportRowIdx(cursorRowIdx);
       const rowIdx =
-        cursorRowIdx !== null && cursorRowIdx >= 0 && cursorRowIdx < activeDiff.rows.length
-          ? cursorRowIdx
+        snappedRow !== null && snappedRow >= 0 && snappedRow < activeDiff.rows.length
+          ? snappedRow
           : activeHunkIdx >= 0 && activeHunkIdx < hunkStartRowIndices.length
             ? hunkStartRowIndices[activeHunkIdx]
             : (hunkStartRowIndices[0] ?? 0);
@@ -2615,7 +2702,15 @@ export function App() {
       setCursorMode("explicit");
       openCommentOnLine(selectedFile, line, side, text, mode);
     },
-    [activeDiff, activeHunkIdx, cursorRowIdx, hunkStartRowIndices, openCommentOnLine, selectedFile]
+    [
+      activeDiff,
+      activeHunkIdx,
+      cursorRowIdx,
+      getVisibleViewportRowIdx,
+      hunkStartRowIndices,
+      openCommentOnLine,
+      selectedFile,
+    ]
   );
 
   const handleAskWhy = useCallback(async () => {
@@ -2750,6 +2845,50 @@ export function App() {
     [pendingComments, persistPendingComments, showToast]
   );
 
+  const handleReopenQaHint = useCallback(
+    (qaHints: readonly ResolvedHint[]) => {
+      if (!selectedFile || qaHints.length === 0) return;
+      const latest = qaHints[qaHints.length - 1];
+      const targetId = `qa-reopen::${selectedFile.fileKey}::${latest.line}`;
+      setQaNotifications((cur) => {
+        const existingIdx = cur.findIndex(
+          (item) => item.fileKey === selectedFile.fileKey && item.line === latest.line
+        );
+        if (existingIdx >= 0) {
+          const nextList = [...cur];
+          const existing = { ...nextList[existingIdx], expanded: true };
+          nextList.splice(existingIdx, 1);
+          nextList.unshift(existing);
+          return nextList;
+        }
+        const reopened: QaNotification = {
+          id: targetId,
+          fileIdx: selectedFile.idx,
+          fileKey: selectedFile.fileKey,
+          repoId: selectedFile.repoId,
+          basename: selectedFile.basename,
+          path: selectedFile.path,
+          line: latest.line,
+          question: latest.question,
+          text: latest.text,
+          actions: latest.actions,
+          thread: qaHints.map((h) => ({ question: h.question, text: h.text })),
+          expanded: true,
+        };
+        return [reopened, ...cur].slice(0, 8);
+      });
+      if (!isTouchDevice) {
+        requestAnimationFrame(() => {
+          const input = document.querySelector<HTMLInputElement>(
+            `input[data-qa-input]`
+          );
+          input?.focus();
+        });
+      }
+    },
+    [isTouchDevice, selectedFile]
+  );
+
   const handleToggleStageSelected = useCallback(() => {
     if (!selectedFile || stagingBusy) return;
     const st = getStageState(selectedFile);
@@ -2761,6 +2900,19 @@ export function App() {
       void runStageAction("unstage", [selectedFile], false);
     }
   }, [getStageState, runStageAction, selectedFile, stagingBusy]);
+
+  useEffect(() => {
+    const onPointerClickBlur = (e: MouseEvent) => {
+      if (e.detail === 0) return; // Keep focus for keyboard Tab/Enter activation
+      const target = e.target as HTMLElement | null;
+      const btn = target?.closest?.('button, [role="switch"]') as HTMLElement | null;
+      if (btn) {
+        btn.blur();
+      }
+    };
+    window.addEventListener("click", onPointerClickBlur);
+    return () => window.removeEventListener("click", onPointerClickBlur);
+  }, []);
 
   useEffect(() => {
     const isLauncherOpen = showLauncher || !payload || Boolean(payload.empty) || files.length === 0;
@@ -2817,6 +2969,11 @@ export function App() {
           const expandedQa = qaNotifications.find((q) => q.expanded);
           const targetId = expandedQa ? expandedQa.id : qaNotifications[0].id;
           setQaNotifications((cur) => cur.filter((item) => item.id !== targetId));
+          return;
+        }
+        if (agentStatus) {
+          pendingAgentRef.current = null;
+          setAgentStatus(null);
           return;
         }
         if (!isDualPane && activeTarget !== null) {
@@ -3050,20 +3207,39 @@ export function App() {
       } else if (key === "c" && selectedFile) {
         e.preventDefault();
         openCommentOnFocusedHunk("comment");
-      } else if (key === "q" && qaNotifications.length > 0) {
-        e.preventDefault();
-        const top = qaNotifications[0];
-        if (!top.expanded) {
-          setQaNotifications((cur) =>
-            cur.map((item, idx) => (idx === 0 ? { ...item, expanded: true } : item))
-          );
+      } else if (key === "q") {
+        const activeHint =
+          activeHintIdx >= 0 && activeHintIdx < resolvedHints.length
+            ? resolvedHints[activeHintIdx]
+            : null;
+        const activeQaRow =
+          activeHint && activeHint.kind === "qa"
+            ? activeHint.rowIdx
+            : cursorRowIdx !== null
+              ? cursorRowIdx
+              : -1;
+        const qaHintsAtCursor =
+          activeQaRow >= 0
+            ? (hintsByRowMap.get(activeQaRow) ?? []).filter((h) => h.kind === "qa")
+            : [];
+        if (qaHintsAtCursor.length > 0 && (qaNotifications.length === 0 || activeHint?.kind === "qa")) {
+          e.preventDefault();
+          handleReopenQaHint(qaHintsAtCursor);
+        } else if (qaNotifications.length > 0) {
+          e.preventDefault();
+          const top = qaNotifications[0];
+          if (!top.expanded) {
+            setQaNotifications((cur) =>
+              cur.map((item, idx) => (idx === 0 ? { ...item, expanded: true } : item))
+            );
+          }
+          requestAnimationFrame(() => {
+            const input = document.querySelector<HTMLInputElement>(
+              `input[data-qa-input="${CSS.escape(top.id)}"]`
+            );
+            input?.focus();
+          });
         }
-        requestAnimationFrame(() => {
-          const input = document.querySelector<HTMLInputElement>(
-            `input[data-qa-input="${CSS.escape(top.id)}"]`
-          );
-          input?.focus();
-        });
       } else if (key === "l") {
         e.preventDefault();
         setStaleUpdate(null);
@@ -3355,7 +3531,7 @@ export function App() {
             </button>
             <button
               type="button"
-              className={`icon-btn ${settingsOpen || syncDoneWithStage ? "icon-btn-active" : ""}`}
+              className={`icon-btn icon-btn-has-dot ${settingsOpen ? "icon-btn-active" : ""}`}
               onClick={() => setSettingsOpen((v) => !v)}
               title={
                 syncDoneWithStage
@@ -3365,6 +3541,9 @@ export function App() {
               aria-label="Settings"
             >
               <IconSettings />
+              {syncDoneWithStage && !settingsOpen && (
+                <span className="settings-active-dot" aria-hidden="true" />
+              )}
             </button>
             <button
               type="button"
@@ -3532,6 +3711,7 @@ export function App() {
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
+                  e.stopPropagation();
                   void toggleSyncDoneWithStage();
                 }
               }}
@@ -3556,6 +3736,7 @@ export function App() {
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
+                  e.stopPropagation();
                   void toggleAutoAdvanceOnDone();
                 }
               }}
@@ -3580,6 +3761,7 @@ export function App() {
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
+                  e.stopPropagation();
                   void toggleShowShortcutBadges();
                 }
               }}
@@ -4049,17 +4231,19 @@ export function App() {
                   </button>
                 );
               })}
-              <button
-                type="button"
-                className={`dash-controls-toggle ${!controlsCollapsed ? "dash-controls-toggle-open" : ""}`}
-                onClick={() => setControlsCollapsed((v) => !v)}
-                title={controlsCollapsed ? "Show view controls (z)" : "Hide view controls (z)"}
-                aria-expanded={!controlsCollapsed}
-                aria-label="Toggle view controls"
-              >
-                {controlsCollapsed ? <IconChevronDown size={13} /> : <IconChevronUp size={13} />}
-                <kbd className="btn-kbd desktop-kbd">z</kbd>
-              </button>
+              {!showMobileDock && (
+                <button
+                  type="button"
+                  className={`dash-controls-toggle ${!controlsCollapsed ? "dash-controls-toggle-open" : ""}`}
+                  onClick={() => setControlsCollapsed((v) => !v)}
+                  title={controlsCollapsed ? "Show view controls (z)" : "Hide view controls (z)"}
+                  aria-expanded={!controlsCollapsed}
+                  aria-label="Toggle view controls"
+                >
+                  {controlsCollapsed ? <IconChevronDown size={13} /> : <IconChevronUp size={13} />}
+                  <kbd className="btn-kbd desktop-kbd">z</kbd>
+                </button>
+              )}
             </div>
           )}
 
@@ -4115,8 +4299,8 @@ export function App() {
             </div>
           )}
 
-          {/* SEPARATELY COLLAPSIBLE SINGLE-ROW CONTROLS TOOLBAR */}
-          {!controlsCollapsed && (
+          {/* SEPARATELY COLLAPSIBLE SINGLE-ROW CONTROLS TOOLBAR (desktop only; mobile uses thumb dock) */}
+          {!showMobileDock && !controlsCollapsed && (
             <div className="controls-row">
               {selectedFile ? (
                 <>
@@ -4153,6 +4337,9 @@ export function App() {
                           }
                         >
                           {sc.label}
+                          {diffScope !== sc.id && (
+                            <kbd className="btn-kbd desktop-kbd">u</kbd>
+                          )}
                         </button>
                       ))}
                     </div>
@@ -4595,6 +4782,7 @@ export function App() {
             files={files}
             reviewedKeys={effectiveDoneKeys}
             totals={totals}
+            excludedDirtyCount={payload.excludedDirtyCount}
             onOpenChapter={openChapterOverview}
             onStartReview={() => {
               const firstUndone = findNextUndoneStep(walkthroughSteps, files, effectiveDoneKeys, null);
@@ -4678,6 +4866,7 @@ export function App() {
                   setActiveHintIdx(-1);
                 }}
                 onClearActiveHint={() => setActiveHintIdx(-1)}
+                onReopenQaHint={handleReopenQaHint}
                 onSelectRow={(rowIdx, hunkIdx) => {
                   setCursorRowIdx(rowIdx);
                   setCursorMode("explicit");

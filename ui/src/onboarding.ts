@@ -15,7 +15,8 @@ export type OnboardingIconName =
   | "hint"
   | "comment"
   | "ask"
-  | "check";
+  | "check"
+  | "keyboard";
 
 export interface OnboardingTipRow {
   icon: OnboardingIconName;
@@ -114,6 +115,11 @@ export const ONBOARDING_STEPS: Record<OnboardingStepId, OnboardingStep> = {
         label: "Done (d) & Submit (⇧S)",
         detail: "Press d to mark Done & advance, then ⇧S to send queued comments to chat.",
       },
+      {
+        icon: "keyboard",
+        label: "All shortcuts (?)",
+        detail: "Press ? or click the keyboard icon in the top bar anytime to see every shortcut.",
+      },
     ],
   },
   mobile_tree: {
@@ -168,7 +174,7 @@ export const ONBOARDING_STEPS: Record<OnboardingStepId, OnboardingStep> = {
       {
         icon: "check",
         label: "Done & Submit",
-        detail: "Tap Done to advance, then Submit in the top bar to send queued comments.",
+        detail: "Tap Done to mark reviewed & advance (can optionally sync with Git Stage in Settings), then Submit in the top bar to send comments.",
       },
     ],
   },

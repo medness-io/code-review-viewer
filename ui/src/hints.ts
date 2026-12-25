@@ -1,4 +1,4 @@
-import type { DiffRow, HintKind, ReviewHint } from "./types";
+import type { DiffRow, HintKind, ReviewHint, ReviewHintAction } from "./types";
 
 export interface ResolvedHint {
   hintIdx: number;
@@ -9,6 +9,7 @@ export interface ResolvedHint {
   kind: HintKind;
   question?: string;
   text: string;
+  actions?: ReviewHintAction[];
 }
 
 function rowLineNumber(row: DiffRow): number | null {
@@ -82,6 +83,7 @@ export function resolveFileHints(
       kind: hint.kind,
       question: hint.question,
       text: hint.text,
+      actions: hint.actions,
     };
   });
 

@@ -17,7 +17,8 @@ Use this skill to open a rich, mobile- and desktop-friendly code review in the *
 ## Workflow
 
 ### 0. Scope strictly to this conversation & delegate to a subagent
-- **Conversation-scoped by default:** Only include repositories and changes actually worked on or discussed in this conversation (unless the user explicitly asks for *"all repos"* or names another repo/branch). In a multi-repo workspace, **never** sweep in unrelated dirty sibling repositories.
+- **Conversation-scoped by default:** Only include repositories and files actually touched or discussed in this conversation (unless the user explicitly asks for *"all uncommitted changes"*, *"all repos"*, or names another branch). In a multi-repo workspace, **never** sweep in unrelated dirty sibling repositories.
+- **Unrelated dirty files in the same repo:** If `git status` shows uncommitted files from other/parallel work in the same repo that were **not** part of this conversation's task, list only this conversation's files in `chapters` and pass **`include_unlisted: false`** (the viewer automatically shows a *"Scoped · N other dirty files excluded"* badge so nothing is hidden silently). Use `include_unlisted: true` only when reviewing the whole uncommitted working tree or a clean feature branch.
 - **Explicit subset reviews:** If the user asks to review only a specific slice of the conversation (e.g., *"only the auth changes"*, *"only the last commit"*, *"only frontend"*), scope `repos`/`baseRef`/`chapters` to just that slice with `include_unlisted: false` and a distinct title (`replace_existing: false`) so any prior review in this conversation stays preserved in the Launcher.
 - **If this conversation's work is already committed** (clean `git status` in the touched repo), review the commits from this conversation by setting `baseRef` to the parent commit before this conversation's work (or `main`) instead of pulling in unrelated dirty repos.
 - Unless the change set is tiny (≤ 3 files already in context), **do not** run large `git diff` / file-reading loops in the main conversation.
@@ -122,6 +123,7 @@ When this conversation **already has an open Code Review** and you finish addres
     }
     ```
   - This live-updates the open side pane, preserves **Done** checkmarks on untouched files, and automatically unmarks the modified files for re-review.
+  - **Always include every file you modified OR newly created** in `patch.upsertFiles` (especially when the review was created with `include_unlisted: false`, so newly added files are immediately added to the review and never left out).
 - **Significant architectural pivot** (e.g., > 40% of files changed/added, chapters no longer match the design, or a new repository was touched):
   - **Ask the user first** before rebuilding: state briefly that the changes significantly reshaped the review and ask whether to replace the existing review with a fresh guide (using `replace_existing: true`, which deletes the old saved review) or patch the current one.
 - Do **not** auto-update the review after every intermediate coding edit — only after completing review feedback or when the user asks.

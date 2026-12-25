@@ -276,6 +276,22 @@ body,
   color: var(--accent);
 }
 
+.icon-btn-has-dot {
+  position: relative;
+}
+
+.settings-active-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--warn);
+  box-shadow: 0 0 0 1.5px var(--bg-primary);
+  pointer-events: none;
+}
+
 .btn {
   display: inline-flex;
   align-items: center;
@@ -1080,15 +1096,30 @@ button:focus-visible {
   table-layout: fixed;
 }
 
+.diff-table-split td.diff-code {
+  overflow: hidden;
+}
+
+.diff-table-split.diff-table-nowrap {
+  table-layout: auto;
+  width: max-content;
+  min-width: 100%;
+}
+
+.diff-table-split.diff-table-nowrap td.diff-code {
+  overflow: visible;
+}
+
 .diff-table tbody tr:not(.gap-row):not(.comment-row):not(.pending-comment-row):hover {
   background-image: linear-gradient(var(--diff-hover-bg), var(--diff-hover-bg));
 }
 
 .diff-num {
   position: relative;
-  width: 42px;
-  min-width: 42px;
-  padding: 1px 7px 1px 4px;
+  width: 36px;
+  min-width: 36px;
+  max-width: 36px;
+  padding: 1px 4px;
   text-align: right;
   vertical-align: top;
   user-select: none;
@@ -1097,6 +1128,11 @@ button:focus-visible {
   border-right: 1px solid var(--border-primary);
   background: var(--bg-secondary);
   color: var(--text-tertiary);
+}
+
+.diff-num-has-marker {
+  text-align: center;
+  padding: 1px 0;
 }
 
 .diff-num-clickable {
@@ -1110,14 +1146,30 @@ button:focus-visible {
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-secondary));
 }
 
-.diff-num-clickable:hover::before {
+.diff-num-clickable:hover .diff-num-val {
+  opacity: 0;
+}
+
+.diff-num-clickable:not(.diff-num-has-marker):hover::before {
   content: "+";
   position: absolute;
-  left: 3px;
-  top: 1px;
-  font-size: 11px;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
   font-weight: 700;
   color: var(--accent);
+}
+
+.comment-gutter-marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 16px;
+  color: var(--accent);
+  vertical-align: middle;
 }
 
 .diff-code {
@@ -2675,21 +2727,18 @@ mark.find-mark-active {
 }
 
 .hint-gutter-btn {
-  position: absolute;
-  left: 3px;
-  top: 50%;
-  transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 15px;
-  height: 15px;
+  width: 17px;
+  height: 17px;
   padding: 0;
   border: 0;
   border-radius: 999px;
   background: color-mix(in srgb, #f59e0b 22%, var(--bg-primary));
   color: #d97706;
   cursor: pointer;
+  vertical-align: middle;
 }
 
 .hint-gutter-btn:hover {

@@ -4,6 +4,7 @@
       "command": "uv",
       "args": [
         "run",
+        "--quiet",
         "--script",
         "${PLUGIN_ROOT}/server/review_mcp.py",
         "--data-dir",
