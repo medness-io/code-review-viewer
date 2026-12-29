@@ -1,7 +1,7 @@
 {
   "name": "code-review-viewer",
   "displayName": "Code Review Viewer",
-  "version": "0.0.1",
+  "version": "1.0.0",
   "license": "MIT",
   "description": "Fast, keyboard-first code review IDE right inside Antigravity's side pane. Synthesizes conversation context into guided chapters and opens live syntax-highlighted diffs with git staging and batch review comments.",
   "logo": "assets/logo.svg",
