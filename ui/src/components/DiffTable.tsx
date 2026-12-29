@@ -1,5 +1,5 @@
 import React from "react";
-import { IconAsk, IconClose, IconComment, IconHint } from "./Icons";
+import { IconAsk, IconChevronRight, IconClose, IconComment, IconHint } from "./Icons";
 import {
   buildSplitPairs,
   GAP_UNFOLD_STEP,
@@ -237,7 +237,7 @@ export function DiffTable({
             }`}
           >
             <td colSpan={colSpan}>
-              <div className="hint-callout-body">
+              <div className="hint-callout-body hint-callout-body-top">
                 <div className="hint-callout-main">
                   <span className="hint-callout-badge hint-callout-badge-qa">
                     {qaAll.length > 1 ? `Q&A (${qaAll.length})` : "Q&A"}
@@ -251,38 +251,42 @@ export function DiffTable({
                     ))}
                   </div>
                 </div>
-                <div className="row-nowrap" style={{ flexShrink: 0, gap: 2 }}>
-                  {onReopenQaHint && (
-                    <button
-                      type="button"
-                      className="btn"
-                      style={{ height: 22, padding: "0 7px", fontSize: 11 }}
-                      onClick={() => onReopenQaHint(qaAll)}
-                      title="Open Q&A toast to follow up (q)"
-                    >
-                      Follow up <kbd className="btn-kbd desktop-kbd">q</kbd>
-                    </button>
-                  )}
-                  {resolvedHintsCount > 1 && (
-                    <button
-                      type="button"
-                      className="btn"
-                      style={{ height: 22, padding: "0 7px", fontSize: 11 }}
-                      onClick={() => onJumpHint(1)}
-                      title="Next hint (h)"
-                    >
-                      Next <kbd className="btn-kbd desktop-kbd">h</kbd>
-                    </button>
-                  )}
+                <div className="hint-callout-actions-col">
                   <button
                     type="button"
-                    className="icon-btn"
+                    className="icon-btn hint-callout-close-btn"
                     onClick={onDismissHints}
                     title="Hide Q&A (Esc)"
                     aria-label="Hide Q&A"
                   >
                     <IconClose size={11} />
                   </button>
+                  {onReopenQaHint && (
+                    <button
+                      type="button"
+                      className="btn hint-callout-action-btn"
+                      onClick={() => onReopenQaHint(qaAll)}
+                      title="Open Q&A toast to follow up (q)"
+                      aria-label="Follow up"
+                    >
+                      <IconAsk size={12} />
+                      <span className="hint-action-label">Follow up</span>
+                      <kbd className="btn-kbd desktop-kbd">q</kbd>
+                    </button>
+                  )}
+                  {resolvedHintsCount > 1 && (
+                    <button
+                      type="button"
+                      className="btn hint-callout-action-btn"
+                      onClick={() => onJumpHint(1)}
+                      title="Next hint (h)"
+                      aria-label="Next hint"
+                    >
+                      <IconChevronRight size={12} />
+                      <span className="hint-action-label">Next</span>
+                      <kbd className="btn-kbd desktop-kbd">h</kbd>
+                    </button>
+                  )}
                 </div>
               </div>
             </td>

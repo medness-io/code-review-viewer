@@ -1615,8 +1615,13 @@ export function App() {
         });
         const sc = res?.structuredContent as ReviewPayload | undefined;
         if (sc) {
-          setActiveTarget(null);
+          if (sc.reviewKey !== prevPayloadRef.current?.reviewKey) {
+            setActiveTarget(null);
+          }
           applyReviewPayload(sc);
+          if (!sc.empty) {
+            setShowLauncher(false);
+          }
         }
       } catch (err) {
         showToast(err instanceof Error ? err.message : "Could not open saved review.");
@@ -1639,8 +1644,13 @@ export function App() {
         });
         const sc = res?.structuredContent as ReviewPayload | undefined;
         if (sc) {
-          setActiveTarget(null);
+          if (sc.reviewKey !== prevPayloadRef.current?.reviewKey) {
+            setActiveTarget(null);
+          }
           applyReviewPayload(sc);
+          if (!sc.empty) {
+            setShowLauncher(false);
+          }
         }
       } catch (err) {
         showToast(err instanceof Error ? err.message : "Could not load repository diff.");
@@ -4028,17 +4038,29 @@ export function App() {
                 </button>
               )}
 
-              {currentChapterGroup && (
+              {currentChapterGroup && (() => {
+                const isReviewIntro = !activeTarget || activeTarget.kind === "intro";
+                return (
                 <>
                   <button
                     type="button"
                     className="stepper-pill"
                     onClick={() => setChapterMenuOpen((v) => !v)}
-                    title={`${currentChapterGroup.chapter.title} ([ / ] to switch chapter)`}
+                    title={
+                      isReviewIntro
+                        ? "All chapters — Review intro & goals ([ / ] to switch chapter)"
+                        : `${currentChapterGroup.chapter.title} ([ / ] to switch chapter)`
+                    }
                   >
                     <span className="truncate">
-                      Ch {currentChapterGroup.chapterIndex + 1}/{chapterGroups.length} ·{" "}
-                      {cleanChapterTitle(currentChapterGroup.chapter.title)}
+                      {isReviewIntro ? (
+                        `All chapters (${chapterGroups.length})`
+                      ) : (
+                        <>
+                          Ch {currentChapterGroup.chapterIndex + 1}/{chapterGroups.length} ·{" "}
+                          {cleanChapterTitle(currentChapterGroup.chapter.title)}
+                        </>
+                      )}
                     </span>
                     <IconChevronDown size={12} />
                   </button>
@@ -4046,17 +4068,22 @@ export function App() {
                   <span
                     className="stepper-count"
                     title={
-                      currentStep?.stepInChapter === 0
-                        ? "Chapter overview"
-                        : `File ${currentStep?.stepInChapter ?? 0} of ${currentChapterGroup.orderedFileIndices.length}`
+                      isReviewIntro
+                        ? `${effectiveDoneKeys.size} of ${files.length} files done`
+                        : currentStep?.stepInChapter === 0
+                          ? "Chapter overview"
+                          : `File ${currentStep?.stepInChapter ?? 0} of ${currentChapterGroup.orderedFileIndices.length}`
                     }
                   >
-                    {currentStep?.stepInChapter === 0
-                      ? "Intro"
-                      : `${currentStep?.stepInChapter ?? 0}/${currentChapterGroup.orderedFileIndices.length}`}
+                    {isReviewIntro
+                      ? `${effectiveDoneKeys.size}/${files.length}`
+                      : currentStep?.stepInChapter === 0
+                        ? "Intro"
+                        : `${currentStep?.stepInChapter ?? 0}/${currentChapterGroup.orderedFileIndices.length}`}
                   </span>
                 </>
-              )}
+                );
+              })()}
 
               {!showMobileDock && (
                 <>
